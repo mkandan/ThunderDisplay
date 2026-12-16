@@ -37,6 +37,7 @@ Both Macs must hold the same key, and traffic only uses the Thunderbolt bridge. 
 
 ## Known issues
 - Brightness sync is unreliable: brightness keys on the viewer may not reach an external monitor, and enabling sync or reconnecting sets the host to the viewer's level. External monitors need BetterDisplay running on the Mac they are plugged into. Its brightness keys carry on from its own level, not from where a slider was left.
+- **Host with its lid closed:** the streamed desktop may be its only screen. The host app keeps it alive when the viewer disconnects, but quitting the host app removes it, and macOS then locks and sleeps. Open the lid before quitting or updating.
 - The large name in Mission Control hasn't been tested on a live desktop yet.
 - No audio or clipboard sharing. Windows on the host's own screen don't appear in the stream.
 - Uses private macOS APIs (`CGVirtualDisplay`, `DisplayServices`), so a macOS update could break it.

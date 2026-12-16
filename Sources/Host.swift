@@ -63,13 +63,16 @@ final class Pipeline {
   }
 }
 
-/// A monitor that exists only while the other Mac is connected.
+/// The monitor the other Mac sees. It goes away after a disconnect, unless it's this Mac's only screen.
 final class VirtualScreen {
   let display: CGVirtualDisplay; let id: CGDirectDisplayID; let key: [Int]
+  /// Alternates, so an old and a new display can briefly exist together.
+  private static var serial: UInt32 = 2
+  private static func nextSerial() -> UInt32 { serial = 3 - serial; return serial }
   init?(ptW: Int, ptH: Int, hz: Double) {
     key = [ptW, ptH, Int(hz)]
     let d = CGVirtualDisplayDescriptor()
-    d.name = "ThunderDisplay"; d.vendorID = 0x5444; d.productID = 1; d.serialNum = 1; d.queue = .main
+    d.name = "ThunderDisplay"; d.vendorID = 0x5444; d.productID = 1; d.serialNum = Self.nextSerial(); d.queue = .main
     d.maxPixelsWide = UInt32(ptW * 2); d.maxPixelsHigh = UInt32(ptH * 2)
     d.sizeInMillimeters = CGSize(width: 930, height: 930 * Double(ptH) / Double(ptW))
     d.redPrimary = CGPoint(x: 0.680, y: 0.320); d.greenPrimary = CGPoint(x: 0.265, y: 0.690); d.bluePrimary = CGPoint(x: 0.150, y: 0.060); d.whitePoint = CGPoint(x: 0.3127, y: 0.3290)
@@ -91,6 +94,12 @@ final class VirtualScreen {
     var c: CGDisplayConfigRef?; CGBeginDisplayConfiguration(&c)
     for d in mirrored { CGConfigureDisplayMirrorOfDisplay(c, d, kCGNullDirectDisplay) }
     log("unmirrored \(mirrored.count) display(s) result=\(CGCompleteDisplayConfiguration(c, .forAppOnly).rawValue)")
+  }
+  var isOnlyScreen: Bool {
+    let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain")); defer { IOObjectRelease(root) }
+    guard IORegistryEntryCreateCFProperty(root, "AppleClamshellState" as CFString, nil, 0)?.takeRetainedValue() as? Bool == true else { return false }
+    var ids = [CGDirectDisplayID](repeating: 0, count: 16), n: UInt32 = 0; CGGetOnlineDisplayList(16, &ids, &n)
+    return !ids[0..<Int(n)].contains { $0 != id && CGDisplayIsBuiltin($0) == 0 }
   }
   var isMirrored: Bool { CGDisplayIsInMirrorSet(id) != 0 }
   /// Retina mode at the requested size, made the main display for this process's lifetime only.
@@ -280,7 +289,17 @@ final class Host: NSObject, NSApplicationDelegate, SCStreamOutput, SCStreamDeleg
   private func ended(_ c: Conn) {
     guard conn === c else { return }
     injector.releaseAll(); stopStream(); conn = nil; syncOn = false; link.disconnect()
-    let w = DispatchWorkItem { [weak self] in self?.screen = nil; log("virtual display removed") }
+    removeScreenLater()
+  }
+  /// With the lid closed and no monitor attached, the virtual display is the only screen. Without it macOS locks within
+  /// seconds and then sleeps, so keep it until the lid opens, a monitor appears or a viewer returns.
+  private func removeScreenLater(kept: Bool = false) {
+    let w = DispatchWorkItem { [weak self] in
+      guard let self, let s = self.screen, self.conn == nil else { return }
+      let keep = s.isOnlyScreen
+      if keep { if !kept { log("lid closed: keeping the virtual display so this Mac stays awake") }; self.removeScreenLater(kept: true) }
+      else { self.screen = nil; log("virtual display removed") }
+    }
     teardown = w; DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: w)
   }
   private func stopStream() {
@@ -296,8 +315,12 @@ final class Host: NSObject, NSApplicationDelegate, SCStreamOutput, SCStreamDeleg
     log("stream \(w)x\(h), desktop \(pw)x\(ph)pt @\(hz)")
     guard let p = Pipeline(conn: c, w: w, h: h) else { c.shut(); return }; pipe = p
     if synthetic || pattern { synth(p, w, h); return }
-    if screen?.key != [pw, ph, Int(hz)] { screen = nil; screen = VirtualScreen(ptW: pw, ptH: ph, hz: hz) }
-    guard screen != nil else { c.shut(); return }
+    if screen?.key != [pw, ph, Int(hz)] {
+      // Create the new display before dropping the old one: a moment without any screen locks a Mac whose lid is closed.
+      guard let s = VirtualScreen(ptW: pw, ptH: ph, hz: hz) else { c.shut(); return }
+      let old = screen; screen = s
+      if let old { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { withExtendedLifetime(old) {} } }
+    }
     activate(c, pw, ph, w, h, tries: 20)
   }
   private func activate(_ c: Conn, _ pw: Int, _ ph: Int, _ w: Int, _ h: Int, tries: Int) {
