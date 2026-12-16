@@ -6,7 +6,7 @@ final class BrightnessKeys {
   private typealias Get = @convention(c) (CGDirectDisplayID, UnsafeMutablePointer<Float>) -> Int32
   private typealias Set = @convention(c) (CGDirectDisplayID, Float) -> Int32
   private let get: Get?, set: Set?
-  private var tap: CFMachPort?, logged = false
+  private var tap: CFMachPort?
   /// Only take the keys over while the virtual display exists.
   var active: () -> Bool = { false }
   /// Reports the new level after a key press on this Mac.
@@ -24,7 +24,8 @@ final class BrightnessKeys {
   func start() {
     guard tap == nil, get != nil, set != nil else { log("brightness keys: display services unavailable"); return }
     let mask = CGEventMask(1 << 14 | 1 << CGEventType.keyDown.rawValue | 1 << CGEventType.keyUp.rawValue)  // 14 = system-defined media keys
-    tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask, callback: { _, type, e, ref in
+    // At the HID level, so apps such as MonitorControl, which listen per session, can't take the keys first.
+    tap = CGEvent.tapCreate(tap: .cghidEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask, callback: { _, type, e, ref in
       let me = Unmanaged<BrightnessKeys>.fromOpaque(ref!).takeUnretainedValue()
       if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput { if let t = me.tap { CGEvent.tapEnable(tap: t, enable: true) }; return Unmanaged.passUnretained(e) }
       return me.handle(type, e) ? nil : Unmanaged.passUnretained(e)
@@ -49,7 +50,7 @@ final class BrightnessKeys {
   @discardableResult private func step(_ p: CGDirectDisplayID, _ up: Bool, fine: Bool) -> Bool {
     var v: Float = 0; guard let get, let set, get(p, &v) == 0 else { log("brightness: can't read panel"); return false }
     let n = min(max(v + (up ? 1 : -1) * (fine ? 1.0 / 64 : 1.0 / 16), 0), 1), r = set(p, n)
-    if !logged || r != 0 { logged = true; log(String(format: "brightness: built-in %.2f -> %.2f result=%d", v, n, r)) }
+    log(String(format: "brightness: built-in %.2f -> %.2f result=%d", v, n, r))
     if r == 0 { onStep(Double(n)) }
     return r == 0
   }

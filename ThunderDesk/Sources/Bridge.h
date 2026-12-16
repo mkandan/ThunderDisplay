@@ -18,7 +18,7 @@
 @property(nonatomic, copy) void (^terminationHandler)(id, id);
 @end
 @interface CGVirtualDisplay : NSObject
-- (instancetype)initWithDescriptor:(CGVirtualDisplayDescriptor *)d;
+- (nullable instancetype)initWithDescriptor:(CGVirtualDisplayDescriptor *)d;
 - (BOOL)applySettings:(CGVirtualDisplaySettings *)s;
 @property(nonatomic, readonly) unsigned int displayID;
 @end
