@@ -189,6 +189,7 @@ final class Host: NSObject, NSApplicationDelegate, SCStreamOutput, SCStreamDeleg
   let synthetic = CommandLine.arguments.contains("--synthetic")
   private var item: NSStatusItem?, screen: VirtualScreen?, stream: SCStream?, pipe: Pipeline?, conn: Conn?
   private var teardown: DispatchWorkItem?, cursorTimer: Timer?, lastCursor = 0, synthOn = false
+  private var syncOn = false
   private let keys = BrightnessKeys()
   private let injector = Injector(), capQ = DispatchQueue(label: "capture", qos: .userInteractive)
 
@@ -203,7 +204,9 @@ final class Host: NSObject, NSApplicationDelegate, SCStreamOutput, SCStreamDeleg
       if !sc { CGRequestScreenCaptureAccess() }
       if !ax { AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) }
     }
-    if !synthetic { keys.active = { [weak self] in self?.screen != nil }; keys.start() }
+    if !synthetic { keys.active = { [weak self] in self?.screen != nil }
+      keys.onStep = { [weak self] v in guard let self, self.syncOn, let c = self.conn else { return }; DispatchQueue.global(qos: .userInteractive).async { c.send(.brightness, BrightnessSync.message(2, v)) } }
+      keys.start() }
     Thread.detachNewThread { self.answerDiscovery() }
     Thread.detachNewThread { self.listenLoop(key) }
   }
@@ -246,6 +249,12 @@ final class Host: NSObject, NSApplicationDelegate, SCStreamOutput, SCStreamDeleg
       case .hello: DispatchQueue.main.async { self.start(c, d) }
       case .ping: var p = Packer(); p.d = d; p.f(nowMs()); c.send(.pong, p.d)
       case .input: if !synthetic { DispatchQueue.main.async { if self.conn === c { self.injector.handle(d) } } }
+      case .brightness:
+        if !synthetic { DispatchQueue.main.async {
+          guard self.conn === c else { return }
+          var u = Unpacker(d); let kind = u.u(), v = u.f()
+          if kind == 2 { if self.syncOn { self.keys.setPanel(v) } } else { self.syncOn = kind == 1; log("brightness sync \(self.syncOn ? "on" : "off")") }
+        } }
       default: break
       }
     }
@@ -253,7 +262,7 @@ final class Host: NSObject, NSApplicationDelegate, SCStreamOutput, SCStreamDeleg
   }
   private func ended(_ c: Conn) {
     guard conn === c else { return }
-    injector.releaseAll(); stopStream(); conn = nil
+    injector.releaseAll(); stopStream(); conn = nil; syncOn = false
     let w = DispatchWorkItem { [weak self] in self?.screen = nil; log("virtual display removed") }
     teardown = w; DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: w)
   }

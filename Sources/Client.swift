@@ -89,7 +89,7 @@ final class Renderer: NSObject, CAMetalDisplayLinkDelegate {
 
 final class Receiver {
   let r: Renderer; private(set) var conn: Conn?; var hello = Data()
-  var onState: (Bool, String) -> Void = { _, _ in }, onCursor: (NSCursor) -> Void = { _ in }, onSettings: () -> Void = {}
+  var onState: (Bool, String) -> Void = { _, _ in }, onCursor: (NSCursor) -> Void = { _ in }, onSettings: () -> Void = {}, onBrightness: (Data) -> Void = { _ in }
   private var dec: VTDecompressionSession?, fmt: CMVideoFormatDescription?, shape: [UInt32] = [], rtt: [(Double, Double)] = []
   init(_ r: Renderer) { self.r = r }
   func start() { Thread.detachNewThread { while true { self.session(); usleep(700_000) } } }
@@ -115,6 +115,7 @@ final class Receiver {
       if m == .pong {
         let t0 = u.f(), h = u.f(), t1 = nowMs(); rtt.append((t1 - t0, h - (t0 + t1) / 2)); if rtt.count > 20 { rtt.removeFirst() }
         r.clockOffset = rtt.min { $0.0 < $1.0 }!.1
+      } else if m == .brightness { DispatchQueue.main.async { self.onBrightness(d) }
       } else if m == .openSettings { DispatchQueue.main.async { self.onSettings() }
       } else if m == .cursor {
         let hx = u.f(), hy = u.f(), w = u.f(), h = u.f(); guard let i = NSImage(data: u.rest) else { continue }
@@ -214,7 +215,7 @@ final class RemoteView: NSView {
 }
 
 final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate {
-  private let r = Renderer(); private var rx: Receiver!, view: RemoteView!, win: NSWindow!, tap: CFMachPort?, axTimer: Timer?, settings: NSPanel?, item: NSStatusItem?
+  private let r = Renderer(); private let sync = BrightnessSync(); private var rx: Receiver!, view: RemoteView!, win: NSWindow!, tap: CFMachPort?, axTimer: Timer?, settings: NSPanel?, item: NSStatusItem?
   private let windowed = CommandLine.arguments.contains("--windowed")
   func applicationDidFinishLaunching(_ n: Notification) {
     Pref.register()
@@ -222,7 +223,10 @@ final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate {
     rx = Receiver(r); view = RemoteView(r, rx); setHello(scr)
     win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 1280 * view.video.height / view.video.width), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
     win.title = "ThunderDesk"; win.contentView = view; win.delegate = self; win.collectionBehavior = [.fullScreenPrimary]; win.isReleasedWhenClosed = false; win.backgroundColor = .black; win.center()
-    rx.onState = { [weak self] up, s in guard let self else { return }; self.view.live = up && s.isEmpty; self.view.markers.update(live: self.view.live); self.view.status(s) }
+    rx.onState = { [weak self] up, s in guard let self else { return }; self.view.live = up && s.isEmpty; self.view.markers.update(live: self.view.live); if self.view.live { self.sync.update(enabled: Pref.on(Pref.sync)) } else { self.sync.stop() }; self.view.status(s) }
+    sync.send = { [weak self] in self?.rx.send(.brightness, $0) }
+    sync.display = { [weak self] in (self?.win.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) ?? CGMainDisplayID() }
+    rx.onBrightness = { [weak self] in self?.sync.apply($0) }
     rx.onSettings = { [weak self] in self?.openSettings() }
     rx.onCursor = { [weak self] in self?.view.setCursor($0) }
     menu(); win.makeFirstResponder(view)
@@ -241,9 +245,10 @@ final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate {
     if CommandLine.arguments.contains("--settings") { openSettings() }
     startTap(); rx.start()
   }
+  /// Brightness keys (144, 145) only ever change the Mac they are pressed on.
   /// ⌃arrows switch Spaces and ⌃⌥⌘ combinations control this app, so they always stay on this Mac.
   private func isLocal(_ c: UInt16, _ f: NSEvent.ModifierFlags) -> Bool {
-    (f.contains(.control) && (123...126).contains(c)) || f.isSuperset(of: [.control, .option, .command])
+    c == 144 || c == 145 || (f.contains(.control) && (123...126).contains(c)) || f.isSuperset(of: [.control, .option, .command])
   }
   private func setHello(_ s: NSScreen) {
     let id = s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as! CGDirectDisplayID
@@ -267,7 +272,7 @@ final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate {
   private func resize() { view.releaseAll(); setHello(win.screen ?? NSScreen.main!); rx.conn?.shut() }
   @objc private func openSettings() {
     if settings == nil {
-      let h = NSHostingController(rootView: SettingsView(sizeChanged: { [weak self] in self?.resize() }, shortcuts: { [weak self] in self?.askTap() }))
+      let h = NSHostingController(rootView: SettingsView(sizeChanged: { [weak self] in self?.resize() }, syncChanged: { [weak self] in guard let self, self.view.live else { return }; self.sync.update(enabled: Pref.on(Pref.sync)) }, shortcuts: { [weak self] in self?.askTap() }))
       let w = NSPanel(contentViewController: h); w.title = "ThunderDesk Settings"; w.styleMask = [.titled, .closable, .nonactivatingPanel]
       // Opens over the full-screen desktop instead of jumping to another Space.
       w.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]; w.level = .floating; w.isReleasedWhenClosed = false; w.hidesOnDeactivate = false; settings = w

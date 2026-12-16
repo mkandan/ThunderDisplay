@@ -6,7 +6,9 @@ let tcpPort: UInt16 = 47777, udpPort: UInt16 = 47778
 let iface = ProcessInfo.processInfo.environment["TD_IFACE"] ?? "bridge0"
 func nowMs() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e6 }
 
+private let logLock = NSLock()
 func log(_ s: String) {
+  logLock.lock(); defer { logLock.unlock() }
   let line = "\(ISO8601DateFormatter().string(from: Date())) \(s)\n"
   FileHandle.standardError.write(line.data(using: .utf8)!)
   let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/ThunderDesk.log")
@@ -14,7 +16,7 @@ func log(_ s: String) {
   else { try? line.write(to: url, atomically: true, encoding: .utf8) }
 }
 
-enum Msg: UInt8 { case video = 1, cursor, pong, openSettings, hello = 10, ping, input, visible }
+enum Msg: UInt8 { case video = 1, cursor, pong, openSettings, brightness, hello = 10, ping, input, visible }
 
 /// Both Macs hold the same random key; each side proves it before any video or input flows.
 func loadKey() -> SymmetricKey? {

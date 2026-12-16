@@ -9,6 +9,9 @@ final class BrightnessKeys {
   private var tap: CFMachPort?, logged = false
   /// Only take the keys over while the virtual display exists.
   var active: () -> Bool = { false }
+  /// Reports the new level after a key press on this Mac.
+  var onStep: (Double) -> Void = { _ in }
+  func setPanel(_ v: Double) { if let p = panel, let set { let r = set(p, Float(min(max(v, 0), 1))); log(String(format: "brightness sync: built-in -> %.2f result=%d", v, r)) } }
   init() {
     let h = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_LAZY)
     get = h.flatMap { dlsym($0, "DisplayServicesGetBrightness") }.map { unsafeBitCast($0, to: Get.self) }
@@ -47,6 +50,7 @@ final class BrightnessKeys {
     var v: Float = 0; guard let get, let set, get(p, &v) == 0 else { log("brightness: can't read panel"); return false }
     let n = min(max(v + (up ? 1 : -1) * (fine ? 1.0 / 64 : 1.0 / 16), 0), 1), r = set(p, n)
     if !logged || r != 0 { logged = true; log(String(format: "brightness: built-in %.2f -> %.2f result=%d", v, n, r)) }
+    if r == 0 { onStep(Double(n)) }
     return r == 0
   }
   func resetVirtual(_ id: CGDirectDisplayID) { if let set { log("virtual display brightness reset result=\(set(id, 1))") } }
