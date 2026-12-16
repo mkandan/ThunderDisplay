@@ -12,8 +12,9 @@ vertex V vs(uint i [[vertex_id]], constant float2 &s [[buffer(0)]]) {
   float2 c = float2((i << 1) & 2, i & 2); V o; o.p = float4((c * 2 - 1) * s * float2(1, -1), 0, 1); o.t = c; return o; }
 fragment float4 fs(V v [[stage_in]], texture2d<float> y [[texture(0)]], texture2d<float> c [[texture(1)]], constant float &dim [[buffer(0)]]) {
   if (any(v.t > 1)) return float4(0, 0, 0, 1);
+  // Each colour sample sits on the left pixel of its pair, a quarter of a texel off centre.
   constexpr sampler s(filter::linear, address::clamp_to_edge);
-  float l = (y.sample(s, v.t).r * 255 - 16) / 219; float2 u = (c.sample(s, v.t).rg * 255 - 128) / 224;
+  float l = (y.sample(s, v.t).r * 255 - 16) / 219; float2 u = (c.sample(s, v.t + float2(0.25 / c.get_width(), 0)).rg * 255 - 128) / 224;
   return float4(saturate(float3(l + 1.5748 * u.y, l - 0.1873 * u.x - 0.4681 * u.y, l + 1.8556 * u.x)) * dim, 1); }
 """
 
@@ -260,16 +261,18 @@ final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
   private func setHello(_ s: NSScreen) {
     let id = s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as! CGDirectDisplayID
     var px = CGSize(width: s.frame.width * s.backingScaleFactor, height: s.frame.height * s.backingScaleFactor)
-    // A scaled Retina desktop renders larger than the panel; stream the panel's real pixels.
+    // A scaled Retina desktop is drawn larger than the panel, and macOS shrinks it once on the way out. Stream it at
+    // full size so that stays the only scaling; stopping at the panel's pixels here blurs it twice more.
     let ms = CGDisplayCopyAllDisplayModes(id, [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary) as? [CGDisplayMode] ?? []
-    if let n = ms.filter({ $0.ioFlags & 0x0200_0000 != 0 }).max(by: { $0.pixelWidth < $1.pixelWidth }), n.pixelWidth < Int(px.width) { px = CGSize(width: n.pixelWidth, height: n.pixelHeight) }
-    // Default: the same workspace size as this Mac, drawn at 2x and scaled to the panel.
+    if !(roomy && full), let n = ms.filter({ $0.ioFlags & 0x0200_0000 != 0 }).max(by: { $0.pixelWidth < $1.pixelWidth }), n.pixelWidth < Int(px.width) { px = CGSize(width: n.pixelWidth, height: n.pixelHeight) }
+    // Default: the same workspace size as this Mac, drawn at 2x.
     // Otherwise: drawn at exactly the streamed pixels, a lighter load for the host's GPU.
     let big = roomy, w = big ? s.frame.width : px.width / 2, h = big ? s.frame.height : px.height / 2
     var p = Packer(); p.u(UInt32(px.width)); p.u(UInt32(px.height)); p.u(UInt32(w)); p.u(UInt32(h)); p.f(Double(max(s.maximumFramesPerSecond, 60))); p.u(CommandLine.arguments.contains("--test-pattern") ? 1 : 0)
     rx.hello = p.d; view.video = px; log("asking for \(Int(px.width))x\(Int(px.height)), desktop \(Int(w))x\(Int(h)), \(s.maximumFramesPerSecond) Hz")
   }
   private var roomy: Bool { CommandLine.arguments.contains("--roomy") || (!CommandLine.arguments.contains("--fast") && Pref.on(Pref.roomy)) }
+  private var full: Bool { !CommandLine.arguments.contains("--soft") && Pref.on(Pref.full) }
   /// Keeps following this Mac's display when its resolution changes or the window moves to another screen.
   private func followScreen() {
     guard let s = win.screen else { return }; markLinked()
