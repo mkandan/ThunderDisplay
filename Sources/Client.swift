@@ -222,7 +222,7 @@ final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
     let scr = NSScreen.main ?? NSScreen.screens[0]
     rx = Receiver(r); view = RemoteView(r, rx); setHello(scr)
     win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 1280 * view.video.height / view.video.width), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-    win.title = "ThunderDesk"; win.contentView = view; win.delegate = self; win.collectionBehavior = [.fullScreenPrimary]; win.isReleasedWhenClosed = false; win.backgroundColor = .black; win.center()
+    win.title = Pref.label; win.contentView = view; win.delegate = self; win.collectionBehavior = [.fullScreenPrimary]; win.isReleasedWhenClosed = false; win.backgroundColor = .black; win.center()
     rx.onState = { [weak self] up, s in guard let self else { return }; self.view.live = up && s.isEmpty; self.view.markers.update(live: self.view.live); if self.view.live { self.sync.update(enabled: Pref.on(Pref.sync)) } else { self.sync.stop() }; self.view.status(s) }
     sync.send = { [weak self] in self?.rx.send(.brightness, $0) }
     sync.display = { [weak self] in (self?.win.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) ?? CGMainDisplayID() }
@@ -236,12 +236,13 @@ final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
       self.view.key(e.type, e.keyCode, e.modifierFlags, e.type == .keyDown && e.isARepeat); return e.type == .flagsChanged ? e : nil
     }
     if windowed { win.setContentSize(NSSize(width: 960, height: 960 * view.video.height / view.video.width)); win.level = .floating; win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]; win.orderFrontRegardless() } else { win.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.win.toggleFullScreen(nil) } }
-    NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.view.markers.needsLayout = true }
+    NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.view.markers.needsLayout = true; if self?.win.title != Pref.label { self?.win.title = Pref.label } }
     NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self?.followScreen() } }
     NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
       guard let self else { return }; if self.win.isOnActiveSpace { self.view.markers.arrive() } else { self.view.markers.leave() }
     }
     Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in guard let self else { return }; self.view.markers.fps = self.r.takeTicks() }
+    let mc = Timer(timeInterval: 0.12, repeats: true) { [weak self] _ in self?.view.markers.setOverview(missionControlOpen()) }; mc.tolerance = 0.03; RunLoop.main.add(mc, forMode: .common)
     if CommandLine.arguments.contains("--settings") { openSettings() }
     startTap(); rx.start()
   }
