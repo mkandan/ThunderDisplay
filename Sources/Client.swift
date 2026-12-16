@@ -89,7 +89,7 @@ final class Renderer: NSObject, CAMetalDisplayLinkDelegate {
 
 final class Receiver {
   let r: Renderer; private(set) var conn: Conn?; var hello = Data()
-  var onState: (Bool, String) -> Void = { _, _ in }, onCursor: (NSCursor) -> Void = { _ in }
+  var onState: (Bool, String) -> Void = { _, _ in }, onCursor: (NSCursor) -> Void = { _ in }, onSettings: () -> Void = {}
   private var dec: VTDecompressionSession?, fmt: CMVideoFormatDescription?, shape: [UInt32] = [], rtt: [(Double, Double)] = []
   init(_ r: Renderer) { self.r = r }
   func start() { Thread.detachNewThread { while true { self.session(); usleep(700_000) } } }
@@ -113,6 +113,7 @@ final class Receiver {
       if m == .pong {
         let t0 = u.f(), h = u.f(), t1 = nowMs(); rtt.append((t1 - t0, h - (t0 + t1) / 2)); if rtt.count > 20 { rtt.removeFirst() }
         r.clockOffset = rtt.min { $0.0 < $1.0 }!.1
+      } else if m == .openSettings { DispatchQueue.main.async { self.onSettings() }
       } else if m == .cursor {
         let hx = u.f(), hy = u.f(), w = u.f(), h = u.f(); guard let i = NSImage(data: u.rest) else { continue }
         i.size = NSSize(width: w, height: h); let cur = NSCursor(image: i, hotSpot: NSPoint(x: hx, y: hy)); DispatchQueue.main.async { self.onCursor(cur) }
@@ -211,7 +212,7 @@ final class RemoteView: NSView {
 }
 
 final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate {
-  private let r = Renderer(); private var rx: Receiver!, view: RemoteView!, win: NSWindow!, tap: CFMachPort?, axTimer: Timer?, settings: NSPanel?
+  private let r = Renderer(); private var rx: Receiver!, view: RemoteView!, win: NSWindow!, tap: CFMachPort?, axTimer: Timer?, settings: NSPanel?, item: NSStatusItem?
   private let windowed = CommandLine.arguments.contains("--windowed")
   func applicationDidFinishLaunching(_ n: Notification) {
     Pref.register()
@@ -220,6 +221,7 @@ final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate {
     win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 1280 * view.video.height / view.video.width), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
     win.title = "ThunderDesk"; win.contentView = view; win.delegate = self; win.collectionBehavior = [.fullScreenPrimary]; win.isReleasedWhenClosed = false; win.backgroundColor = .black; win.center()
     rx.onState = { [weak self] up, s in guard let self else { return }; self.view.live = up && s.isEmpty; self.view.markers.update(live: self.view.live); self.view.status(s) }
+    rx.onSettings = { [weak self] in self?.openSettings() }
     rx.onCursor = { [weak self] in self?.view.setCursor($0) }
     menu(); win.makeFirstResponder(view)
     NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { [weak self] e in
@@ -257,7 +259,7 @@ final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate {
   @objc private func openSettings() {
     if settings == nil {
       let h = NSHostingController(rootView: SettingsView(sizeChanged: { [weak self] in self?.resize() }, shortcuts: { [weak self] in self?.askTap() }))
-      let w = NSPanel(contentViewController: h); w.title = "ThunderDesk Settings"; w.styleMask = [.titled, .closable]
+      let w = NSPanel(contentViewController: h); w.title = "ThunderDesk Settings"; w.styleMask = [.titled, .closable, .nonactivatingPanel]
       // Opens over the full-screen desktop instead of jumping to another Space.
       w.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]; w.level = .floating; w.isReleasedWhenClosed = false; w.hidesOnDeactivate = false; settings = w
     }
@@ -270,6 +272,12 @@ final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate {
     m.addItem(.separator())
     let q = m.addItem(withTitle: "Quit ThunderDesk", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"); q.keyEquivalentModifierMask = [.control, .option, .command]
     NSApp.mainMenu = bar
+    if !windowed {
+      item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+      item?.button?.image = NSImage(systemSymbolName: "bolt.horizontal.circle", accessibilityDescription: "ThunderDesk")
+      let d = NSMenu(); d.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: "").target = self; d.addItem(.separator())
+      d.addItem(withTitle: "Quit ThunderDesk", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""); item?.menu = d
+    }
   }
   @objc private func askTap() {
     AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)

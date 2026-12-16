@@ -14,7 +14,7 @@ func log(_ s: String) {
   else { try? line.write(to: url, atomically: true, encoding: .utf8) }
 }
 
-enum Msg: UInt8 { case video = 1, cursor, pong, hello = 10, ping, input, visible }
+enum Msg: UInt8 { case video = 1, cursor, pong, openSettings, hello = 10, ping, input, visible }
 
 /// Both Macs hold the same random key; each side proves it before any video or input flows.
 func loadKey() -> SymmetricKey? {

@@ -162,7 +162,7 @@ final class Injector {
   }
 }
 
-final class Host: NSObject, NSApplicationDelegate, SCStreamOutput, SCStreamDelegate {
+final class Host: NSObject, NSApplicationDelegate, SCStreamOutput, SCStreamDelegate, NSMenuItemValidation {
   let synthetic = CommandLine.arguments.contains("--synthetic")
   private var item: NSStatusItem?, screen: VirtualScreen?, stream: SCStream?, pipe: Pipeline?, conn: Conn?
   private var teardown: DispatchWorkItem?, cursorTimer: Timer?, lastCursor = 0, synthOn = false
@@ -173,7 +173,7 @@ final class Host: NSObject, NSApplicationDelegate, SCStreamOutput, SCStreamDeleg
     if !synthetic {
       item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
       item?.button?.image = NSImage(systemSymbolName: "bolt.horizontal.circle", accessibilityDescription: "ThunderDesk")
-      let m = NSMenu(); m.addItem(withTitle: "ThunderDesk Host", action: nil, keyEquivalent: ""); m.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""); item?.menu = m
+      let m = NSMenu(); m.addItem(withTitle: "ThunderDesk Host", action: nil, keyEquivalent: ""); m.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: "").target = self; m.addItem(.separator()); m.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""); item?.menu = m
       let sc = CGPreflightScreenCaptureAccess(), ax = AXIsProcessTrusted()
       log("host start: screenRecording=\(sc) accessibility=\(ax)")
       if !sc { CGRequestScreenCaptureAccess() }
@@ -182,6 +182,9 @@ final class Host: NSObject, NSApplicationDelegate, SCStreamOutput, SCStreamDeleg
     Thread.detachNewThread { self.answerDiscovery() }
     Thread.detachNewThread { self.listenLoop(key) }
   }
+  /// Settings belong to the viewer, so ask it to open them over the streamed desktop.
+  @objc private func openSettings() { if let c = conn { DispatchQueue.global(qos: .userInteractive).async { c.send(.openSettings, Data()) } } }
+  func validateMenuItem(_ i: NSMenuItem) -> Bool { i.action != #selector(openSettings) || conn != nil }
   private func answerDiscovery() {
     while true {
       guard let fd = boundSocket(SOCK_DGRAM, port: udpPort) else { sleep(2); continue }
