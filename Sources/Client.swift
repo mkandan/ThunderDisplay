@@ -244,12 +244,12 @@ final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
     Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in guard let self else { return }; self.view.markers.fps = self.r.takeTicks() }
     let mc = Timer(timeInterval: 0.12, repeats: true) { [weak self] _ in self?.view.markers.setOverview(missionControlOpen()) }; mc.tolerance = 0.03; RunLoop.main.add(mc, forMode: .common)
     if CommandLine.arguments.contains("--settings") { openSettings() }
-    startTap(); rx.start()
+    if !windowed { askTap() }; rx.start()
   }
   /// Brightness keys (144, 145) only ever change the Mac they are pressed on.
-  /// ⌃arrows switch Spaces and ⌃⌥⌘ combinations control this app, so they always stay on this Mac.
+  /// Mission Control (160), ⌃arrows, which switch Spaces, and ⌃⌥⌘ combinations control this app, so they always stay on this Mac.
   private func isLocal(_ c: UInt16, _ f: NSEvent.ModifierFlags) -> Bool {
-    c == 144 || c == 145 || (f.contains(.control) && (123...126).contains(c)) || f.isSuperset(of: [.control, .option, .command])
+    c == 144 || c == 145 || c == 160 || (f.contains(.control) && (123...126).contains(c)) || f.isSuperset(of: [.control, .option, .command])
   }
   private func setHello(_ s: NSScreen) {
     let id = s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as! CGDirectDisplayID
@@ -300,17 +300,21 @@ final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
       d.addItem(withTitle: "Quit ThunderDesk", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""); item?.menu = d
     }
   }
+  /// System-wide shortcuts such as ⌘Space and the Spotlight key only reach the other Mac with Accessibility permission.
   @objc private func askTap() {
+    startTap(); guard tap == nil else { return }; log("shortcut capture: waiting for Accessibility permission")
     AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
     axTimer?.invalidate(); axTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] t in self?.startTap(); if self?.tap != nil { t.invalidate() } }
   }
   private func startTap() {
     guard tap == nil, AXIsProcessTrusted() else { return }
     let mask = CGEventMask(1 << CGEventType.keyDown.rawValue | 1 << CGEventType.keyUp.rawValue)
-    tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask, callback: { _, type, e, ref in
+    // At the HID level, ahead of Spotlight and launchers such as Raycast.
+    tap = CGEvent.tapCreate(tap: .cghidEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask, callback: { _, type, e, ref in
       let me = Unmanaged<Client>.fromOpaque(ref!).takeUnretainedValue()
       if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput { if let t = me.tap { CGEvent.tapEnable(tap: t, enable: true) }; return Unmanaged.passUnretained(e) }
-      let f = NSEvent.ModifierFlags(rawValue: UInt(e.flags.rawValue)), c = UInt16(e.getIntegerValueField(.keyboardEventKeycode))
+      let c = UInt16(e.getIntegerValueField(.keyboardEventKeycode)); var f = NSEvent.ModifierFlags(rawValue: UInt(e.flags.rawValue))
+      if c == 177 { f.insert(.function) }  // the Spotlight key does nothing on the other Mac without fn
       guard NSApp.isActive, me.win.isKeyWindow, me.win.styleMask.contains(.fullScreen), me.view.live, !me.isLocal(c, f) else { return Unmanaged.passUnretained(e) }
       me.view.key(type == .keyDown ? .keyDown : .keyUp, c, f, e.getIntegerValueField(.keyboardEventAutorepeat) != 0); return nil
     }, userInfo: Unmanaged.passUnretained(self).toOpaque())
