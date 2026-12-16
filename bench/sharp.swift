@@ -35,7 +35,9 @@ final class Pattern: NSView {
     let s = try await SCScreenshotManager.captureSampleBuffer(contentFilter: f, configuration: k)
     guard let b = s.imageBuffer else { throw Err("no image") }; return b
   }
-  func prores(_ pb: CVPixelBuffer, _ codec: CMVideoCodecType) throws -> CVPixelBuffer {
+  func prores(_ pb: CVPixelBuffer, _ codec: CMVideoCodecType, tag: Bool = true) throws -> CVPixelBuffer {
+    // As the host does; without it the encoder converts colours that are already P3.
+    CVBufferSetAttachment(pb, kCVImageBufferColorPrimariesKey, tag ? kCVImageBufferColorPrimaries_P3_D65 : kCVImageBufferColorPrimaries_ITU_R_709_2, .shouldPropagate)
     var enc: VTCompressionSession?, got: CMSampleBuffer?
     VTCompressionSessionCreate(allocator: nil, width: Int32(CVPixelBufferGetWidth(pb)), height: Int32(CVPixelBufferGetHeight(pb)), codecType: codec, encoderSpecification: [kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: true] as CFDictionary, imageBufferAttributes: nil, compressedDataAllocator: nil, outputCallback: nil, refcon: nil, compressionSessionOut: &enc)
     guard let enc else { throw Err("encoder") }
@@ -117,7 +119,8 @@ final class Pattern: NSView {
     report("scaling only (RGB \(PW), no codec)", up(try await grab(f, PW, PH, kCVPixelFormatType_32BGRA)))
     let y = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, small = try await grab(f, PW, PH, y), full = try await grab(f, W, H, y), rgb = try await grab(f, W, H, kCVPixelFormatType_32BGRA)
     print("capture chroma siting:", CVBufferCopyAttachment(full, kCVImageBufferChromaLocationTopFieldKey, nil) ?? "untagged" as CFString)
-    report("\(PW) 4:2:0 LT (Full sharpness off)", try draw(prores(small, lt), W, H, shader), "before")
+    report("before: \(PW), 709 tag, old shader", try draw(prores(small, lt, tag: false), W, H, shader.replacingOccurrences(of: " + float2(0.25 / c.get_width(), 0)", with: "")), "before")
+    report("\(PW) 4:2:0 LT (Full sharpness off)", try draw(prores(small, lt), W, H, shader))
     report("\(W) 4:2:0 LT", try draw(prores(full, lt), W, H, shader), "after")
     // Flat swatches show colour range or matrix mistakes without any edges involved.
     let out = pixels(try draw(prores(full, lt), W, H, shader), fr), at = (0..<12).map { i in (725 * 1800 + (i < 6 ? 0 : 900) + 70 + (i % 6) * 120) * 4 }
