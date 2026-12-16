@@ -1,4 +1,4 @@
-# ThunderDesk
+# ThunderDisplay
 
 Shows one Mac's desktop full screen on another over a direct Thunderbolt cable, at up to 120 Hz, with mouse and keyboard control.
 
@@ -15,11 +15,11 @@ Needs two Apple silicon Macs, macOS 15 or later, the Xcode command line tools an
 
 1. On one Mac, create a pairing key, then copy the file to the same path on the other:
    ```sh
-   mkdir -p -m 700 ~/Library/Application\ Support/ThunderDesk
-   (umask 077; head -c 32 /dev/urandom > ~/Library/Application\ Support/ThunderDesk/pairing.key)
+   mkdir -p -m 700 ~/Library/Application\ Support/ThunderDisplay
+   (umask 077; head -c 32 /dev/urandom > ~/Library/Application\ Support/ThunderDisplay/pairing.key)
    ```
-2. On the Mac to be shown, run `./build.sh host`, open `build/ThunderDesk Host.app`, and allow Screen Recording and Accessibility.
-3. On the Mac with your display, run `./build.sh client` and open `build/ThunderDesk.app`.
+2. On the Mac to be shown, run `./build.sh host`, open `build/ThunderDisplay Host.app`, and allow Screen Recording and Accessibility.
+3. On the Mac with your display, run `./build.sh client` and open `build/ThunderDisplay.app`.
 
 Swipe or use ⌃arrows to change Spaces. ⌃⌥⌘, opens Settings, ⌃⌥⌘F toggles full screen, ⌃⌥⌘Q quits.
 
@@ -41,4 +41,4 @@ Both Macs must hold the same key, and traffic only uses the Thunderbolt bridge. 
 - No audio or clipboard sharing. Windows on the host's own screen don't appear in the stream.
 - Uses private macOS APIs (`CGVirtualDisplay`, `DisplayServices`), so a macOS update could break it.
 
-Stats are written every 2 s to `~/Library/Logs/ThunderDesk.log`. `--client --windowed --test-pattern` tests the link without any permissions.
+Stats are written every 2 s to `~/Library/Logs/ThunderDisplay.log`. `--client --windowed --test-pattern` tests the link without any permissions.

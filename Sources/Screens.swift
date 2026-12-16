@@ -5,7 +5,7 @@ import SystemConfiguration
 /// One physical screen on either Mac. `level` is nil when it can't be controlled, and `reason` says why.
 struct Screen: Equatable {
   enum Reason: UInt32 { case none, reading, lidClosed, off, noControl, needsBetterDisplay, refused, notConnected, oldApp, notStreaming
-    var text: String { ["Can't be controlled", "Reading…", "Lid closed", "Off", "No brightness control", "Needs BetterDisplay", "Didn't respond", "Not connected", "Update ThunderDesk there", "Not streaming"][Int(rawValue)] }
+    var text: String { ["Can't be controlled", "Reading…", "Lid closed", "Off", "No brightness control", "Needs BetterDisplay", "Didn't respond", "Not connected", "Update ThunderDisplay there", "Not streaming"][Int(rawValue)] }
   }
   var id: UInt32, name: String, builtin: Bool, level: Double?, reason = Reason.none
   /// Follows the other Mac while "Keep Brightness in Sync" is on.
@@ -42,7 +42,7 @@ struct ScreenHardware {
     let found: [Found] = online().compactMap { id in
       if CGDisplayIsBuiltin(id) != 0 { return Found(id: id, name: "Built-in Display", builtin: true) }
       let d = info?(id)?.takeRetainedValue() as? [String: Any] ?? [:]
-      // ThunderDesk's own display, other apps' virtual ones and AirPlay aren't physical screens.
+      // ThunderDisplay's own display, other apps' virtual ones and AirPlay aren't physical screens.
       if CGDisplayVendorNumber(id) == 0x5444 || d["kCGDisplayIsVirtualDevice"] as? Bool == true || d["kCGDisplayIsAirPlay"] as? Bool == true { return nil }
       let names = d["DisplayProductName"] as? [String: String]
       return Found(id: id, name: names?["en_US"] ?? names?.values.first ?? "External Display", builtin: false)

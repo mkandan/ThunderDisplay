@@ -12,7 +12,7 @@ func log(_ s: String) {
   let line = "\(ISO8601DateFormatter().string(from: Date())) \(s)\n"
   FileHandle.standardError.write(line.data(using: .utf8)!)
   #if !TESTS
-  let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/ThunderDesk.log")
+  let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/ThunderDisplay.log")
   if let h = try? FileHandle(forWritingTo: url) { _ = try? h.seekToEnd(); try? h.write(contentsOf: line.data(using: .utf8)!); try? h.close() }
   else { try? line.write(to: url, atomically: true, encoding: .utf8) }
   #endif
@@ -22,7 +22,7 @@ enum Msg: UInt8 { case video = 1, cursor, pong, openSettings, brightness, hello 
 
 /// Both Macs hold the same random key; each side proves it before any video or input flows.
 func loadKey() -> SymmetricKey? {
-  let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/ThunderDesk/pairing.key")
+  let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/ThunderDisplay/pairing.key")
   guard let d = try? Data(contentsOf: url), d.count == 32 else { return nil }
   return SymmetricKey(data: d)
 }

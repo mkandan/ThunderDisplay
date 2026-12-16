@@ -171,14 +171,14 @@ extension Array where Element == Screen { subscript(id id: UInt32) -> Screen? { 
   }
 
   static func menu(_ p: Pair) -> (NSMenu, SliderMenu) {
-    let m = NSMenu(); let s = SliderMenu(p.viewer, in: m); m.addItem(withTitle: "Keep Brightness in Sync", action: #selector(NSApplication.hide(_:)), keyEquivalent: ""); m.addItem(withTitle: "Settings…", action: #selector(NSApplication.hide(_:)), keyEquivalent: ""); m.addItem(.separator()); m.addItem(withTitle: "Quit ThunderDesk", action: #selector(NSApplication.hide(_:)), keyEquivalent: "")
+    let m = NSMenu(); let s = SliderMenu(p.viewer, in: m); m.addItem(withTitle: "Keep Brightness in Sync", action: #selector(NSApplication.hide(_:)), keyEquivalent: ""); m.addItem(withTitle: "Settings…", action: #selector(NSApplication.hide(_:)), keyEquivalent: ""); m.addItem(.separator()); m.addItem(withTitle: "Quit ThunderDisplay", action: #selector(NSApplication.hide(_:)), keyEquivalent: "")
     return (m, s)
   }
   /// Draws the real rows off screen on menu-coloured backgrounds; --popup also opens the real menu for a moment and captures it.
   static func render(_ dir: String, popup: Bool) {
     let p = Pair(); p.viewer.startStream(name: { "MacBook Pro" }) { _ in }; let (m, s) = menu(p); p.plug(); p.viewer.streaming = true; p.viewer.move(mine: true, Screen.streamID, 0.9); s.menuWillOpen(m); _ = until { p.viewer.mine[id: 2]?.level != nil && p.viewer.peer == .ready }
     let views = { m.items.compactMap { $0.view as? SliderRow } }
-    check(views().count == 4 && m.items.last?.title == "Quit ThunderDesk", "menu has four sliders above the usual items")
+    check(views().count == 4 && m.items.last?.title == "Quit ThunderDisplay", "menu has four sliders above the usual items")
     let keep = views()[1]; p.air.locked { p.air.screens = [dell]; p.air.lid = true }; _ = until { p.viewer.mine[id: 0] != nil }
     check(views().contains { $0 === keep } && views().count == 4, "a row survives another screen changing")
     p.air.locked { p.air.screens = [builtin, dell]; p.air.lid = false }; _ = until { p.viewer.mine[id: 1]?.level != nil }

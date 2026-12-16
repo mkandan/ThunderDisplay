@@ -288,7 +288,7 @@ final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
   @objc private func openSettings() {
     if settings == nil {
       let h = NSHostingController(rootView: SettingsView(sizeChanged: { [weak self] in self?.resize() }, syncChanged: { [weak self] in self?.syncChanged() }, shortcuts: { [weak self] in self?.askTap() }))
-      let w = NSPanel(contentViewController: h); w.title = "ThunderDesk Settings"; w.styleMask = [.titled, .closable, .nonactivatingPanel]
+      let w = NSPanel(contentViewController: h); w.title = "ThunderDisplay Settings"; w.styleMask = [.titled, .closable, .nonactivatingPanel]
       // Opens over the full-screen desktop instead of jumping to another Space.
       w.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]; w.level = .floating; w.isReleasedWhenClosed = false; w.hidesOnDeactivate = false; settings = w
     }
@@ -300,13 +300,13 @@ final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
     let g = m.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ","); g.target = self; g.keyEquivalentModifierMask = [.control, .option, .command]
     let f = m.addItem(withTitle: "Toggle Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f"); f.keyEquivalentModifierMask = [.control, .option, .command]
     m.addItem(.separator())
-    let q = m.addItem(withTitle: "Quit ThunderDesk", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"); q.keyEquivalentModifierMask = [.control, .option, .command]
+    let q = m.addItem(withTitle: "Quit ThunderDisplay", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"); q.keyEquivalentModifierMask = [.control, .option, .command]
     NSApp.mainMenu = bar
     if !windowed {
       item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
       item?.button?.image = menuIcon()
       let d = NSMenu(); d.addItem(withTitle: "Keep Brightness in Sync", action: #selector(toggleSync), keyEquivalent: "").target = self; d.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: "").target = self; d.addItem(.separator())
-      d.addItem(withTitle: "Quit ThunderDesk", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""); item?.menu = d; sliders = SliderMenu(link, in: d)
+      d.addItem(withTitle: "Quit ThunderDisplay", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""); item?.menu = d; sliders = SliderMenu(link, in: d)
     }
   }
   /// System-wide shortcuts such as ⌘Space and the Spotlight key only reach the other Mac with Accessibility permission.

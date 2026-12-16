@@ -69,7 +69,7 @@ final class VirtualScreen {
   init?(ptW: Int, ptH: Int, hz: Double) {
     key = [ptW, ptH, Int(hz)]
     let d = CGVirtualDisplayDescriptor()
-    d.name = "ThunderDesk"; d.vendorID = 0x5444; d.productID = 1; d.serialNum = 1; d.queue = .main
+    d.name = "ThunderDisplay"; d.vendorID = 0x5444; d.productID = 1; d.serialNum = 1; d.queue = .main
     d.maxPixelsWide = UInt32(ptW * 2); d.maxPixelsHigh = UInt32(ptH * 2)
     d.sizeInMillimeters = CGSize(width: 930, height: 930 * Double(ptH) / Double(ptW))
     d.redPrimary = CGPoint(x: 0.680, y: 0.320); d.greenPrimary = CGPoint(x: 0.265, y: 0.690); d.bluePrimary = CGPoint(x: 0.150, y: 0.060); d.whitePoint = CGPoint(x: 0.3127, y: 0.3290)
@@ -205,7 +205,7 @@ final class Host: NSObject, NSApplicationDelegate, SCStreamOutput, SCStreamDeleg
     if !synthetic {
       item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
       item?.button?.image = menuIcon()
-      let m = NSMenu(); m.addItem(withTitle: "ThunderDesk Host", action: nil, keyEquivalent: ""); m.addItem(withTitle: "Keep Brightness in Sync", action: #selector(toggleSync), keyEquivalent: "").target = self; m.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: "").target = self; m.addItem(.separator()); m.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""); item?.menu = m
+      let m = NSMenu(); m.addItem(withTitle: "ThunderDisplay Host", action: nil, keyEquivalent: ""); m.addItem(withTitle: "Keep Brightness in Sync", action: #selector(toggleSync), keyEquivalent: "").target = self; m.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: "").target = self; m.addItem(.separator()); m.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""); item?.menu = m
       link.send = { [weak self] d in DispatchQueue.main.sync { self?.conn }?.send(.brightness, d) }
       // Only called while the built-in panel is kept in sync.
       screens.onLinkedMove = { [weak self] v in self?.link.post(BrightnessSync.message(2, v)) }
