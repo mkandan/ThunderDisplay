@@ -25,6 +25,8 @@ Swipe or use ⌃arrows to change Spaces. ⌃⌥⌘, opens Settings, ⌃⌥⌘F t
 ## Brightness
 The menu bar dropdown on either Mac has a slider for every physical screen on both: built-in panels and external monitors. Each one changes that screen's own backlight, so the host's panel can stay dark while the stream stays bright. A screen that can't be changed is greyed out with the reason.
 
+The viewer also lists the streamed desktop, marked with a blue play icon and STREAM. Its slider darkens only the streamed picture, never a backlight, and stops at 15% so the desktop can't go black.
+
 With "Keep Brightness in Sync" on, the screen showing the remote desktop and the host's built-in panel move together, and both show a link icon. Every other slider still moves only its own screen.
 
 Both Macs need this version. Mixed versions still stream, but the newer app asks you to update the other one. `./test.sh` checks the sliders and their messages with fake screens.

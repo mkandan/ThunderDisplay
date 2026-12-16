@@ -4,12 +4,15 @@ import SystemConfiguration
 
 /// One physical screen on either Mac. `level` is nil when it can't be controlled, and `reason` says why.
 struct Screen: Equatable {
-  enum Reason: UInt32 { case none, reading, lidClosed, off, noControl, needsBetterDisplay, refused, notConnected, oldApp
-    var text: String { ["Can't be controlled", "Reading…", "Lid closed", "Off", "No brightness control", "Needs BetterDisplay", "Didn't respond", "Not connected", "Update ThunderDesk there"][Int(rawValue)] }
+  enum Reason: UInt32 { case none, reading, lidClosed, off, noControl, needsBetterDisplay, refused, notConnected, oldApp, notStreaming
+    var text: String { ["Can't be controlled", "Reading…", "Lid closed", "Off", "No brightness control", "Needs BetterDisplay", "Didn't respond", "Not connected", "Update ThunderDesk there", "Not streaming"][Int(rawValue)] }
   }
   var id: UInt32, name: String, builtin: Bool, level: Double?, reason = Reason.none
   /// Follows the other Mac while "Keep Brightness in Sync" is on.
   var linked = false
+  /// Not hardware: the remote desktop as the viewer draws it. Its slider darkens the picture and no backlight.
+  var stream = false
+  static let streamID = UInt32.max
 }
 
 /// The brightness calls that reach real hardware. A struct of closures, so tests can swap in fakes.
@@ -99,8 +102,8 @@ final class Screens {
   private struct Slow { var level: Double?, reason = Screen.Reason.reading, readAt = -1e9, busy = false }
   private var slowOnes: [UInt32: Slow] = [:], written: [UInt32: (Double, Double)] = [:], refused: [UInt32: Double] = [:]
   private var isLinked: (ScreenHardware.Found) -> Bool = { _ in false }
-  private lazy var fastOut = Latest<UInt32>(q, gap: 0.03) { [unowned self] id, v in self.wrote(id, v, self.hw.write(id, v)) }
-  private lazy var slowOut = Latest<UInt32>(slow, gap: 0.1) { [unowned self] id, v in let ok = self.hw.slowWrite(id, v); self.q.async { self.wrote(id, v, ok) } }
+  private lazy var fastOut = Latest<UInt32>(q, gap: 0.03) { [weak self] id, v in guard let self else { return }; self.wrote(id, v, self.hw.write(id, v)) }
+  private lazy var slowOut = Latest<UInt32>(slow, gap: 0.1) { [weak self] id, v in guard let self else { return }; let ok = self.hw.slowWrite(id, v); self.q.async { self.wrote(id, v, ok) } }
   /// Both are called on the private queue.
   var onChange: ([Screen]) -> Void = { _ in }, onLinkedMove: (Double) -> Void = { _ in }
   init(_ hw: ScreenHardware = .real) { self.hw = hw }
@@ -176,20 +179,41 @@ final class ScreenLink {
   /// Called on a private serial queue, so order is kept and the main thread never waits for the cable.
   var send: (Data) -> Void = { _ in }
   var changed: () -> Void = {}
+  /// Viewer only: the streamed picture's own level. `setStream` is called on the main thread.
+  var streamName: () -> String = { "" }, setStream: ((Double) -> Void)?
+  private(set) var streamLevel = 1.0
+  var streaming = false { didSet { if streaming != oldValue { streamChanged() } } }
+  private lazy var streamOut = Latest<Int>(out, gap: 0.05) { [weak self] _, v in DispatchQueue.main.async { UserDefaults.standard.set(v, forKey: "streamLevel"); self?.sendList() } }
   private(set) var peer = Peer.away, mine: [Screen] = [], theirs: [Screen] = [], theirName: String
   private let out = DispatchQueue(label: "screens.out", qos: .userInitiated)
   private var opened = false, session = 0
   // Separate queues, so a stalled cable never holds up this Mac's own sliders.
-  private lazy var here = Latest<UInt32>(DispatchQueue(label: "screens.here", qos: .userInitiated), gap: 0.05) { [unowned self] id, v in self.screens.set(id, v, announce: true) }
-  private lazy var there = Latest<UInt32>(out, gap: 0.05) { [unowned self] id, v in self.send(Self.setMessage(id, v)) }
+  private lazy var here = Latest<UInt32>(DispatchQueue(label: "screens.here", qos: .userInitiated), gap: 0.05) { [weak self] id, v in self?.screens.set(id, v, announce: true) }
+  private lazy var there = Latest<UInt32>(out, gap: 0.05) { [weak self] id, v in self?.send(Self.setMessage(id, v)) }
   var macName = SCDynamicStoreCopyComputerName(nil, nil) as String? ?? "This Mac"
 
   init(_ screens: Screens, host: Bool) {
     self.screens = screens; self.host = host; theirName = UserDefaults.standard.string(forKey: "peerName") ?? "Other Mac"
     screens.onChange = { [weak self] l in DispatchQueue.main.async { guard let self else { return }; self.mine = l; self.sendList(); self.changed() } }
   }
+  /// Puts back the level from last time.
+  func startStream(name: @escaping () -> String, _ f: @escaping (Double) -> Void) {
+    streamName = name; setStream = f
+    if let v = UserDefaults.standard.object(forKey: "streamLevel") as? Double, (0...1).contains(v) { streamLevel = v }
+    f(streamLevel); changed()
+  }
+  func streamChanged() { sendList(); changed() }
+  private func moveStream(_ v: Double) {
+    guard let setStream, streaming, (0...1).contains(v) else { return }
+    streamLevel = v; setStream(v); streamOut.put(0, v); changed()
+  }
+  /// This Mac's rows: its physical screens, then the desktop it is streaming.
+  var myRows: [Screen] {
+    guard setStream != nil else { return mine }
+    return mine + [Screen(id: Screen.streamID, name: streamName(), builtin: false, level: streaming ? streamLevel : nil, reason: streaming ? .none : .notStreaming, stream: true)]
+  }
   func post(_ d: Data) { out.async { self.send(d) } }
-  private func sendList() { if peer == .ready || (host && peer != .away) { post(Self.listMessage(macName, mine)) } }
+  private func sendList() { if peer == .ready || (host && peer != .away) { post(Self.listMessage(macName, myRows)) } }
   func connect() {
     guard peer == .away else { return }
     peer = .waiting; session += 1; let s = session; if host { screens.refresh() }; changed()
@@ -197,7 +221,7 @@ final class ScreenLink {
   }
   func disconnect() { guard peer != .away else { return }; peer = .away; session += 1; screens.watch("peer", false); changed() }
   func menu(open: Bool) { opened = open; screens.watch("menu", open); if peer == .ready { post(Self.watchMessage(open)) } }
-  func move(mine: Bool, _ id: UInt32, _ v: Double) { if mine { here.put(id, v) } else if peer == .ready { there.put(id, v) } }
+  func move(mine: Bool, _ id: UInt32, _ v: Double) { if mine, id == Screen.streamID { moveStream(v) } else if mine { here.put(id, v) } else if peer == .ready { there.put(id, v) } }
 
   /// The other Mac's rows, including why they can't be used.
   var theirRows: [Screen] {
@@ -219,7 +243,7 @@ final class ScreenLink {
       changed()
     case 5:
       let id = u.u(), v = u.f(); guard !u.short, u.rest.isEmpty, id != 0, (0...1).contains(v) else { log("brightness: bad level"); return true }
-      screens.set(id, v, announce: true)
+      if id == Screen.streamID { moveStream(v) } else { screens.set(id, v, announce: true) }
     case 6:
       let on = u.u(); guard !u.short, on <= 1 else { return true }; screens.watch("peer", on == 1)
     default: break
@@ -231,7 +255,7 @@ final class ScreenLink {
   static func watchMessage(_ on: Bool) -> Data { var p = Packer(); p.u(6); p.u(on ? 1 : 0); return p.d }
   static func listMessage(_ mac: String, _ l: [Screen]) -> Data {
     var p = Packer(); p.u(4); p.s(mac); p.u(UInt32(min(l.count, 16)))
-    for s in l.prefix(16) { p.u(s.id); p.u((s.builtin ? 1 : 0) | (s.linked ? 2 : 0)); p.u(s.reason.rawValue); p.f(s.level ?? -1); p.s(s.name) }
+    for s in l.prefix(16) { p.u(s.id); p.u((s.builtin ? 1 : 0) | (s.linked ? 2 : 0) | (s.stream ? 4 : 0)); p.u(s.reason.rawValue); p.f(s.level ?? -1); p.s(s.name) }
     return p.d
   }
   static func parseList(_ d: Data) -> (String, [Screen])? {
@@ -242,7 +266,7 @@ final class ScreenLink {
       let id = u.u(), flags = u.u(), why = u.u(), v = u.f(); guard let name = u.s(), !u.short else { return nil }
       guard !l.contains(where: { $0.id == id }) else { return nil }
       let ok = (0...1).contains(v) && id != 0
-      l.append(Screen(id: id, name: name, builtin: flags & 1 != 0, level: ok ? v : nil, reason: ok ? .none : Screen.Reason(rawValue: why) ?? .none, linked: flags & 2 != 0))
+      l.append(Screen(id: id, name: name, builtin: flags & 1 != 0, level: ok ? v : nil, reason: ok ? .none : Screen.Reason(rawValue: why) ?? .none, linked: flags & 2 != 0, stream: flags & 4 != 0))
     }
     return (mac, l)
   }

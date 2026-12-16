@@ -25,7 +25,7 @@ extension Array where Element == Screen { subscript(id id: UInt32) -> Screen? { 
     setvbuf(stdout, nil, _IONBF, 0); NSApplication.shared.setActivationPolicy(.accessory)
     if CommandLine.arguments.contains("--real") { realScreens(); exit(failures == 0 ? 0 : 1) }
     UserDefaults.standard.removeObject(forKey: "peerName")
-    wire(); connection(); latest(); hardware(); pair(); sync()
+    wire(); connection(); latest(); hardware(); pair(); sync(); stream(); shader()
     if let dir = CommandLine.arguments.dropFirst().first { render(dir, popup: CommandLine.arguments.contains("--popup")) }
     UserDefaults.standard.removeObject(forKey: "peerName")
     print(failures == 0 ? "all passed" : "\(failures) FAILED"); exit(failures == 0 ? 0 : 1)
@@ -57,7 +57,7 @@ extension Array where Element == Screen { subscript(id id: UInt32) -> Screen? { 
     let odd = ScreenLink.parseList(p.d); check(odd?.0 == "abc" && odd?.1[0].reason == Screen.Reason.none, "control characters go, unknown reasons are tolerated")
     var seed = SystemRandomNumberGenerator(); for _ in 0..<20_000 { var r = randomBytes(Int.random(in: 0...120, using: &seed)); if r.count > 4 { r.replaceSubrange(0..<4, with: [4, 0, 0, 0]) }; _ = ScreenLink.parseList(r) }
     check(true, "20,000 random lists don't crash it")
-    for i in 0...8 { check(!Screen.Reason(rawValue: UInt32(i))!.text.isEmpty, "reason \(i) has text") }
+    for i in 0...9 { check(!Screen.Reason(rawValue: UInt32(i))!.text.isEmpty, "reason \(i) has text") }
   }
   static func connection() {
     var f: [Int32] = [0, 0]; socketpair(AF_UNIX, SOCK_STREAM, 0, &f); let a = Conn(fd: f[0]), b = Conn(fd: f[1])
@@ -98,8 +98,8 @@ extension Array where Element == Screen { subscript(id id: UInt32) -> Screen? { 
     let viewer: ScreenLink, host: ScreenLink; var toHost: [Data] = [], toViewer: [Data] = [], hostExtra: (Data) -> Void = { _ in }, viewerExtra: (Data) -> Void = { _ in }, oldHost = false, oldViewer = false
     init() {
       viewer = ScreenLink(Screens(air.hw), host: false); host = ScreenLink(Screens(pro.hw), host: true); viewer.macName = "MacBook Air"; host.macName = "MacBook Pro"
-      viewer.send = { [unowned self] d in DispatchQueue.main.async { self.toHost.append(d); if !self.oldHost, !self.host.receive(d) { self.hostExtra(d) } } }
-      host.send = { [unowned self] d in DispatchQueue.main.async { self.toViewer.append(d); if !self.oldViewer, !self.viewer.receive(d) { self.viewerExtra(d) } } }
+      viewer.send = { [weak self] d in DispatchQueue.main.async { guard let self else { return }; self.toHost.append(d); if !self.oldHost, !self.host.receive(d) { self.hostExtra(d) } } }
+      host.send = { [weak self] d in DispatchQueue.main.async { guard let self else { return }; self.toViewer.append(d); if !self.oldViewer, !self.viewer.receive(d) { self.viewerExtra(d) } } }
     }
     func plug() { viewer.connect(); if !oldHost { host.connect() } }
     func unplug() { viewer.disconnect(); host.disconnect() }
@@ -123,6 +123,34 @@ extension Array where Element == Screen { subscript(id id: UInt32) -> Screen? { 
     let o = Pair(); o.oldHost = true; o.viewer.menu(open: true); o.plug(); spin(4.3); o.viewer.move(mine: false, 1, 0.5); spin(0.2)
     check(o.toHost.isEmpty && o.viewer.theirRows[0].reason == .oldApp, "an older host is sent nothing new and the row says to update it")
     let v = Pair(); v.oldViewer = true; v.plug(); spin(4.3); check(kinds(v.toViewer) == [4] && v.host.theirRows[0].reason == .oldApp, "an older viewer only gets lists, which it ignores")
+  }
+  static func stream() {
+    UserDefaults.standard.removeObject(forKey: "streamLevel")
+    let p = Pair(); var drawn: [Double] = []; p.viewer.startStream(name: { "MacBook Pro" }) { drawn.append($0) }
+    check(drawn == [1] && p.viewer.myRows.last?.reason == .notStreaming && p.host.myRows.isEmpty, "stream row starts at 100%, greyed out, and only on the viewer")
+    p.viewer.move(mine: true, Screen.streamID, 0.2); check(drawn == [1], "and can't be moved yet")
+    p.plug(); p.viewer.streaming = true; p.viewer.menu(open: true); p.host.menu(open: true); _ = until { p.host.theirs.last?.stream == true }
+    p.viewer.move(mine: true, Screen.streamID, 0.5); check(drawn.last == 0.5 && until { p.host.theirs.last?.level == 0.5 }, "stream slider darkens the picture and the host's menu follows")
+    p.host.move(mine: false, Screen.streamID, 0.7); check(until { drawn.last == 0.7 }, "the host's menu can move it too")
+    let n = drawn.count; p.viewer.move(mine: false, Screen.streamID, 0.1); _ = p.viewer.receive(ScreenLink.setMessage(Screen.streamID, .nan)); spin(0.3)
+    check(drawn.count == n && p.air.locked { p.air.writes.isEmpty } && p.pro.locked { p.pro.writes.isEmpty }, "no physical screen changes, and bad levels are ignored")
+    p.viewer.streaming = false; check(p.viewer.myRows.last?.level == nil, "stream row greys out when the stream stops")
+    let again = ScreenLink(Screens(p.air.hw), host: false); again.startStream(name: { "" }) { _ in }; check(again.streamLevel == 0.7, "level is remembered"); UserDefaults.standard.removeObject(forKey: "streamLevel")
+  }
+  /// Draws one mid-grey frame through the viewer's real shader.
+  static func shader() {
+    let dev = MTLCreateSystemDefaultDevice()!, lib = try! dev.makeLibrary(source: shaderSrc, options: nil), d = MTLRenderPipelineDescriptor()
+    d.vertexFunction = lib.makeFunction(name: "vs"); d.fragmentFunction = lib.makeFunction(name: "fs"); d.colorAttachments[0].pixelFormat = .bgra8Unorm
+    let pso = try! dev.makeRenderPipelineState(descriptor: d)
+    func tex(_ f: MTLPixelFormat, _ b: [UInt8]) -> MTLTexture { let t = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: f, width: 1, height: 1, mipmapped: false); t.usage = [.shaderRead, .renderTarget]; let x = dev.makeTexture(descriptor: t)!; x.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: b, bytesPerRow: 4); return x }
+    func draw(_ v: Double) -> Int {
+      let out = tex(.bgra8Unorm, [0, 0, 0, 0]), p = MTLRenderPassDescriptor(), cb = dev.makeCommandQueue()!.makeCommandBuffer()!; p.colorAttachments[0].texture = out; p.colorAttachments[0].loadAction = .clear; p.colorAttachments[0].storeAction = .store
+      let e = cb.makeRenderCommandEncoder(descriptor: p)!; var s = SIMD2<Float>(1, 1), g = Renderer.gain(v)
+      e.setRenderPipelineState(pso); e.setVertexBytes(&s, length: 8, index: 0); e.setFragmentBytes(&g, length: 4, index: 0); e.setFragmentTexture(tex(.r8Unorm, [235]), index: 0); e.setFragmentTexture(tex(.rg8Unorm, [128, 128]), index: 1)
+      e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3); e.endEncoding(); cb.commit(); cb.waitUntilCompleted()
+      var px = [UInt8](repeating: 0, count: 4); out.getBytes(&px, bytesPerRow: 4, from: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0); return Int(px[0])
+    }
+    let (a, b, c) = (draw(1), draw(0.5), draw(0)); check(a == 255 && abs(b - 147) <= 1 && abs(c - 38) <= 1, "white draws as \(a) at 100%, \(b) at 50%, \(c) at 0%")
   }
   /// The Dell on the viewer and the host's panel are the synced pair, wired as in Client and Host.
   static func sync() {
@@ -148,15 +176,15 @@ extension Array where Element == Screen { subscript(id id: UInt32) -> Screen? { 
   }
   /// Draws the real rows off screen on menu-coloured backgrounds; --popup also opens the real menu for a moment and captures it.
   static func render(_ dir: String, popup: Bool) {
-    let p = Pair(); let (m, s) = menu(p); p.plug(); s.menuWillOpen(m); _ = until { p.viewer.mine[id: 2]?.level != nil && p.viewer.peer == .ready }
+    let p = Pair(); p.viewer.startStream(name: { "MacBook Pro" }) { _ in }; let (m, s) = menu(p); p.plug(); p.viewer.streaming = true; p.viewer.move(mine: true, Screen.streamID, 0.9); s.menuWillOpen(m); _ = until { p.viewer.mine[id: 2]?.level != nil && p.viewer.peer == .ready }
     let views = { m.items.compactMap { $0.view as? SliderRow } }
-    check(views().count == 3 && m.items.last?.title == "Quit ThunderDesk", "menu has three sliders above the usual items")
+    check(views().count == 4 && m.items.last?.title == "Quit ThunderDesk", "menu has four sliders above the usual items")
     let keep = views()[1]; p.air.locked { p.air.screens = [dell]; p.air.lid = true }; _ = until { p.viewer.mine[id: 0] != nil }
-    check(views().contains { $0 === keep } && views().count == 3, "a row survives another screen changing")
+    check(views().contains { $0 === keep } && views().count == 4, "a row survives another screen changing")
     p.air.locked { p.air.screens = [builtin, dell]; p.air.lid = false }; _ = until { p.viewer.mine[id: 1]?.level != nil }
     if popup { for dark in [false, true] { real(m, dark, "\(dir)/popup-\(dark ? "dark" : "light").png") }; s.menuWillOpen(m) }
     let live = NSImage.stack(m)
-    p.unplug(); p.air.locked { p.air.screens = [dell]; p.air.lid = true; p.air.better = false }; _ = until(5) { p.viewer.mine[id: 2]?.reason == .needsBetterDisplay }
+    p.unplug(); p.viewer.streaming = false; p.air.locked { p.air.screens = [dell]; p.air.lid = true; p.air.better = false }; _ = until(5) { p.viewer.mine[id: 2]?.reason == .needsBetterDisplay }
     let off = NSImage.stack(m)
     let w = live[0].size.width, h = max(live[0].size.height, off[0].size.height), out = NSImage(size: NSSize(width: w * 4 + 100, height: h + 40))
     out.lockFocus(); NSColor(white: 0.55, alpha: 1).setFill(); NSRect(origin: .zero, size: out.size).fill()
