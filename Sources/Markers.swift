@@ -3,7 +3,7 @@ import SwiftUI
 
 enum Pref {
   static let tab = "markTab", card = "markCard", corner = "markCorner", name = "markName", roomy = "roomy"
-  static func register() { UserDefaults.standard.register(defaults: [tab: true, card: false, corner: false, name: "MacBook Pro", roomy: false]) }
+  static func register() { UserDefaults.standard.register(defaults: [tab: true, card: false, corner: false, name: "MacBook Pro", roomy: true]) }
   static func on(_ k: String) -> Bool { UserDefaults.standard.bool(forKey: k) }
   static var label: String { let s = (UserDefaults.standard.string(forKey: name) ?? "").trimmingCharacters(in: .whitespaces); return s.isEmpty ? "Other Mac" : s }
 }
@@ -75,7 +75,7 @@ struct SettingsView: View {
   @AppStorage(Pref.card) var card = false
   @AppStorage(Pref.corner) var corner = false
   @AppStorage(Pref.name) var name = "MacBook Pro"
-  @AppStorage(Pref.roomy) var roomy = false
+  @AppStorage(Pref.roomy) var roomy = true
   let sizeChanged: () -> Void, shortcuts: () -> Void
   var body: some View {
     Form {
@@ -86,7 +86,7 @@ struct SettingsView: View {
         Toggle(isOn: $corner) { Text("Corner tag"); Text("Name and frame rate, bottom left. The rate drops when nothing is moving.") }
       }
       Section("Desktop size") {
-        Picker("Size", selection: $roomy) { Text("Larger text, smoothest").tag(false); Text("More space, slower").tag(true) }.onChange(of: roomy) { sizeChanged() }
+        Picker("Size", selection: $roomy) { Text("Match this Mac").tag(true); Text("Larger text, faster").tag(false) }.onChange(of: roomy) { sizeChanged() }
       }
       Section("Keyboard") {
         LabeledContent { Button("Allow…", action: shortcuts) } label: { Text("Send ⌘Tab and ⌘Space to the other Mac"); Text("Needs Accessibility permission on this Mac") }

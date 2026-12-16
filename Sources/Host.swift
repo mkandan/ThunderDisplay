@@ -78,10 +78,22 @@ final class VirtualScreen {
     id = display.displayID
   }
   func modes() -> [CGDisplayMode] { CGDisplayCopyAllDisplayModes(id, [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary) as? [CGDisplayMode] ?? [] }
+  /// macOS may mirror a new display onto the built-in screen, which letterboxes it and costs GPU time.
+  /// Give every physical screen its own full-size desktop instead.
+  func unmirror() {
+    var ids = [CGDirectDisplayID](repeating: 0, count: 16), n: UInt32 = 0; CGGetOnlineDisplayList(16, &ids, &n)
+    let mirrored = ids[0..<Int(n)].filter { CGDisplayMirrorsDisplay($0) != kCGNullDirectDisplay }
+    guard !mirrored.isEmpty else { return }
+    var c: CGDisplayConfigRef?; CGBeginDisplayConfiguration(&c)
+    for d in mirrored { CGConfigureDisplayMirrorOfDisplay(c, d, kCGNullDirectDisplay) }
+    log("unmirrored \(mirrored.count) display(s) result=\(CGCompleteDisplayConfiguration(c, .forAppOnly).rawValue)")
+  }
+  var isMirrored: Bool { CGDisplayIsInMirrorSet(id) != 0 }
   /// Retina mode at the requested size, made the main display for this process's lifetime only.
   func activate(ptW: Int, ptH: Int) -> Bool {
     let all = modes()
     guard let m = all.filter({ $0.width == ptW && $0.height == ptH }).max(by: { ($0.pixelWidth, $0.refreshRate) < ($1.pixelWidth, $1.refreshRate) }) else { return false }
+    unmirror()
     var c: CGDisplayConfigRef?; CGBeginDisplayConfiguration(&c)
     CGConfigureDisplayWithDisplayMode(c, id, m, nil); CGConfigureDisplayOrigin(c, id, 0, 0)
     var ids = [CGDirectDisplayID](repeating: 0, count: 16), n: UInt32 = 0; CGGetActiveDisplayList(16, &ids, &n)
@@ -255,7 +267,12 @@ final class Host: NSObject, NSApplicationDelegate, SCStreamOutput, SCStreamDeleg
       if tries == 0 { log("virtual display never offered \(pw)x\(ph); modes: \(s.modes().map { "\($0.width)x\($0.height)/\($0.pixelWidth)@\($0.refreshRate)" })"); c.shut(); return }
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.activate(c, pw, ph, w, h, tries: tries - 1) }; return
     }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.capture(c, s.id, w, h) }
+    // Mirroring can be applied a moment after the display appears, so look again before capturing.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+      if s.isMirrored, tries > 0 { self.activate(c, pw, ph, w, h, tries: tries - 1); return }
+      self.capture(c, s.id, w, h)
+      for t in [2.0, 5.0] { DispatchQueue.main.asyncAfter(deadline: .now() + t) { if self.screen === s, s.isMirrored { _ = s.activate(ptW: pw, ptH: ph) } } }
+    }
   }
   private func capture(_ c: Conn, _ id: CGDirectDisplayID, _ w: Int, _ h: Int) {
     SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: false) { content, err in

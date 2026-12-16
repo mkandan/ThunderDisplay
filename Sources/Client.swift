@@ -231,6 +231,7 @@ final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     if windowed { win.setContentSize(NSSize(width: 960, height: 960 * view.video.height / view.video.width)); win.level = .floating; win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]; win.orderFrontRegardless() } else { win.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.win.toggleFullScreen(nil) } }
     NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.view.markers.needsLayout = true }
+    NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self?.followScreen() } }
     NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
       guard let self else { return }; if self.win.isOnActiveSpace { self.view.markers.arrive() } else { self.view.markers.leave() }
     }
@@ -248,13 +249,19 @@ final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // A scaled Retina desktop renders larger than the panel; stream the panel's real pixels.
     let ms = CGDisplayCopyAllDisplayModes(id, [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary) as? [CGDisplayMode] ?? []
     if let n = ms.filter({ $0.ioFlags & 0x0200_0000 != 0 }).max(by: { $0.pixelWidth < $1.pixelWidth }), n.pixelWidth < Int(px.width) { px = CGSize(width: n.pixelWidth, height: n.pixelHeight) }
-    // Sharp: the desktop is drawn at exactly the streamed pixels, the lightest load for the host's GPU.
-    // Roomy: same workspace size as this Mac, drawn larger and scaled down.
+    // Default: the same workspace size as this Mac, drawn at 2x and scaled to the panel.
+    // Otherwise: drawn at exactly the streamed pixels, a lighter load for the host's GPU.
     let big = roomy, w = big ? s.frame.width : px.width / 2, h = big ? s.frame.height : px.height / 2
     var p = Packer(); p.u(UInt32(px.width)); p.u(UInt32(px.height)); p.u(UInt32(w)); p.u(UInt32(h)); p.f(Double(max(s.maximumFramesPerSecond, 60))); p.u(CommandLine.arguments.contains("--test-pattern") ? 1 : 0)
     rx.hello = p.d; view.video = px; log("asking for \(Int(px.width))x\(Int(px.height)), desktop \(Int(w))x\(Int(h)), \(s.maximumFramesPerSecond) Hz")
   }
   private var roomy: Bool { CommandLine.arguments.contains("--roomy") || (!CommandLine.arguments.contains("--fast") && Pref.on(Pref.roomy)) }
+  /// Keeps following this Mac's display when its resolution changes or the window moves to another screen.
+  private func followScreen() {
+    guard let s = win.screen else { return }
+    let old = rx.hello; setHello(s); if rx.hello != old { view.releaseAll(); rx.conn?.shut() }
+  }
+  func windowDidChangeScreen(_ n: Notification) { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.followScreen() } }
   private func resize() { view.releaseAll(); setHello(win.screen ?? NSScreen.main!); rx.conn?.shut() }
   @objc private func openSettings() {
     if settings == nil {
