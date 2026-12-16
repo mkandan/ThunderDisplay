@@ -12,7 +12,7 @@
 
 ![Two desktops in Mission Control, one local and one shared](docs/spaces.png)
 
-> **This fork** adds [ThunderDesk](ThunderDesk/README.md), a separate 120 Hz ProRes-based take on the same idea. Jaytel's original app is unchanged.
+> **This fork** adds [ThunderDisplay](ThunderDisplay/README.md), a separate 120 Hz ProRes-based take on the same idea. Jaytel's original app is unchanged.
 
 Keep your display, keyboard, and mouse connected to one Mac. The other appears as a 5K desktop in Mission Control. Swipe between them or click the other Mac’s icon in either Dock.
 
