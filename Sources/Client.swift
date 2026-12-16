@@ -1,6 +1,7 @@
 import AppKit
 import Metal
 import QuartzCore
+import SwiftUI
 import VideoToolbox
 
 let shaderSrc = """
@@ -72,10 +73,12 @@ final class Renderer: NSObject, CAMetalDisplayLinkDelegate {
     cb.present(dr); cb.commit()
     if let t = f?.1 { lock.lock(); commitMs.append(nowMs() + clockOffset - t); lock.unlock() }
   }
+  private var ticks = 0
+  func takeTicks() -> Int { lock.lock(); defer { ticks = 0; lock.unlock() }; return ticks }
   private func note(_ p: Double, _ t: Double) {
     lock.lock(); defer { lock.unlock() }
     if p <= 0 { hidden += 1 } else {
-    shown += 1; lat.append(p + clockOffset - t); if lastPresent > 0 { gaps.append(p - lastPresent) }; lastPresent = p }
+    shown += 1; ticks += 1; lat.append(p + clockOffset - t); if lastPresent > 0 { gaps.append(p - lastPresent) }; lastPresent = p }
     let el = nowMs() - lastLog
     if el > 2000 {
       log(String(format: "viewer fps=%.1f capture-to-screen p50=%.1fms p99=%.1fms frame gap p50=%.2f p99=%.2f replaced=%d notshown=%d | decoded p50=%.1f drawn p50=%.1f", Double(shown) / el * 1000, percentile(lat, 0.5), percentile(lat, 0.99), percentile(gaps, 0.5), percentile(gaps, 0.99), replaced, hidden, percentile(arrive, 0.5), percentile(commitMs, 0.5)))
@@ -145,9 +148,11 @@ final class Receiver {
 final class RemoteView: NSView {
   let r: Renderer, rx: Receiver; var cursor = NSCursor.arrow, live = false
   private let label = NSTextField(labelWithString: "")
+  let markers = MarkerView(frame: .zero)
   init(_ r: Renderer, _ rx: Receiver) {
     self.r = r; self.rx = rx; super.init(frame: .zero); wantsLayer = true; layerContentsRedrawPolicy = .never
     label.textColor = .secondaryLabelColor; label.font = .systemFont(ofSize: 15); label.translatesAutoresizingMaskIntoConstraints = false; addSubview(label)
+    markers.autoresizingMask = [.width, .height]; addSubview(markers)
     NSLayoutConstraint.activate([label.centerXAnchor.constraint(equalTo: centerXAnchor), label.centerYAnchor.constraint(equalTo: centerYAnchor)])
   }
   required init?(coder: NSCoder) { fatalError() }
@@ -206,14 +211,15 @@ final class RemoteView: NSView {
 }
 
 final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate {
-  private let r = Renderer(); private var rx: Receiver!, view: RemoteView!, win: NSWindow!, tap: CFMachPort?, axTimer: Timer?
+  private let r = Renderer(); private var rx: Receiver!, view: RemoteView!, win: NSWindow!, tap: CFMachPort?, axTimer: Timer?, settings: NSPanel?
   private let windowed = CommandLine.arguments.contains("--windowed")
   func applicationDidFinishLaunching(_ n: Notification) {
+    Pref.register()
     let scr = NSScreen.main ?? NSScreen.screens[0]
     rx = Receiver(r); view = RemoteView(r, rx); setHello(scr)
     win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 1280 * view.video.height / view.video.width), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
     win.title = "ThunderDesk"; win.contentView = view; win.delegate = self; win.collectionBehavior = [.fullScreenPrimary]; win.isReleasedWhenClosed = false; win.backgroundColor = .black; win.center()
-    rx.onState = { [weak self] up, s in guard let self else { return }; self.view.live = up && s.isEmpty; self.view.status(s) }
+    rx.onState = { [weak self] up, s in guard let self else { return }; self.view.live = up && s.isEmpty; self.view.markers.update(live: self.view.live); self.view.status(s) }
     rx.onCursor = { [weak self] in self?.view.setCursor($0) }
     menu(); win.makeFirstResponder(view)
     NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { [weak self] e in
@@ -222,6 +228,12 @@ final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate {
       self.view.key(e.type, e.keyCode, e.modifierFlags, e.type == .keyDown && e.isARepeat); return e.type == .flagsChanged ? e : nil
     }
     if windowed { win.setContentSize(NSSize(width: 960, height: 960 * view.video.height / view.video.width)); win.level = .floating; win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]; win.orderFrontRegardless() } else { win.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.win.toggleFullScreen(nil) } }
+    NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.view.markers.needsLayout = true }
+    NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+      guard let self else { return }; if self.win.isOnActiveSpace { self.view.markers.arrive() } else { self.view.markers.leave() }
+    }
+    Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in guard let self else { return }; self.view.markers.fps = self.r.takeTicks() }
+    if CommandLine.arguments.contains("--settings") { openSettings() }
     startTap(); rx.start()
   }
   /// ⌃arrows switch Spaces and ⌃⌥⌘ combinations control this app, so they always stay on this Mac.
@@ -240,17 +252,21 @@ final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var p = Packer(); p.u(UInt32(px.width)); p.u(UInt32(px.height)); p.u(UInt32(w)); p.u(UInt32(h)); p.f(Double(max(s.maximumFramesPerSecond, 60))); p.u(CommandLine.arguments.contains("--test-pattern") ? 1 : 0)
     rx.hello = p.d; view.video = px; log("asking for \(Int(px.width))x\(Int(px.height)), desktop \(Int(w))x\(Int(h)), \(s.maximumFramesPerSecond) Hz")
   }
-  private var roomy: Bool { CommandLine.arguments.contains("--roomy") || (!CommandLine.arguments.contains("--fast") && UserDefaults.standard.bool(forKey: "roomy")) }
-  @objc private func pickSize(_ i: NSMenuItem) {
-    UserDefaults.standard.set(i.tag == 1, forKey: "roomy"); i.menu?.items.filter { $0.action == #selector(pickSize(_:)) }.forEach { $0.state = $0.tag == i.tag ? .on : .off }
-    view.releaseAll(); setHello(win.screen ?? NSScreen.main!); rx.conn?.shut()
+  private var roomy: Bool { CommandLine.arguments.contains("--roomy") || (!CommandLine.arguments.contains("--fast") && Pref.on(Pref.roomy)) }
+  private func resize() { view.releaseAll(); setHello(win.screen ?? NSScreen.main!); rx.conn?.shut() }
+  @objc private func openSettings() {
+    if settings == nil {
+      let h = NSHostingController(rootView: SettingsView(sizeChanged: { [weak self] in self?.resize() }, shortcuts: { [weak self] in self?.askTap() }))
+      let w = NSPanel(contentViewController: h); w.title = "ThunderDesk Settings"; w.styleMask = [.titled, .closable]
+      // Opens over the full-screen desktop instead of jumping to another Space.
+      w.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]; w.level = .floating; w.isReleasedWhenClosed = false; w.hidesOnDeactivate = false; settings = w
+    }
+    settings!.center(); settings!.makeKeyAndOrderFront(nil)
   }
   private func menu() {
     let bar = NSMenu(), a = NSMenuItem(); bar.addItem(a); let m = NSMenu(); a.submenu = m
-    m.addItem(withTitle: "Send ⌘Tab and ⌘Space to the Other Mac…", action: #selector(askTap), keyEquivalent: "").target = self
+    let g = m.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ","); g.target = self; g.keyEquivalentModifierMask = [.control, .option, .command]
     let f = m.addItem(withTitle: "Toggle Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f"); f.keyEquivalentModifierMask = [.control, .option, .command]
-    m.addItem(.separator())
-    for (t, n) in [(0, "Larger Text, Smoothest"), (1, "More Space, Heavier on the Other Mac")] { let i = m.addItem(withTitle: n, action: #selector(pickSize(_:)), keyEquivalent: ""); i.target = self; i.tag = t; i.state = (t == 1) == roomy ? .on : .off }
     m.addItem(.separator())
     let q = m.addItem(withTitle: "Quit ThunderDesk", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"); q.keyEquivalentModifierMask = [.control, .option, .command]
     NSApp.mainMenu = bar
