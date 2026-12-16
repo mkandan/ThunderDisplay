@@ -221,7 +221,7 @@ final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate {
       if self.isLocal(e.keyCode, e.modifierFlags) { return e }
       self.view.key(e.type, e.keyCode, e.modifierFlags, e.type == .keyDown && e.isARepeat); return e.type == .flagsChanged ? e : nil
     }
-    if windowed { win.orderFrontRegardless() } else { win.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.win.toggleFullScreen(nil) } }
+    if windowed { win.setContentSize(NSSize(width: 960, height: 960 * view.video.height / view.video.width)); win.level = .floating; win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]; win.orderFrontRegardless() } else { win.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.win.toggleFullScreen(nil) } }
     startTap(); rx.start()
   }
   /// ⌃arrows switch Spaces and ⌃⌥⌘ combinations control this app, so they always stay on this Mac.

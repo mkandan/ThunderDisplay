@@ -125,16 +125,31 @@ func boundSocket(_ type: Int32, port: UInt16) -> Int32? {
 func isLinkLocal(_ a: sockaddr_in6) -> Bool { withUnsafeBytes(of: a.sin6_addr) { $0[0] == 0xfe && $0[1] & 0xc0 == 0x80 } }
 
 /// Finds the other Mac on the cable, so changing link-local addresses never matter.
+/// macOS didn't deliver our multicast UDP to the host, so list neighbours with ping6 and ask each one directly.
 func discover() -> sockaddr_in6? {
+  let last = UserDefaults.standard.string(forKey: "peer")
+  if let last, let a = probe(last) { return a }
+  let p = Process(), out = Pipe()
+  p.executableURL = URL(fileURLWithPath: "/sbin/ping6"); p.arguments = ["-c", "2", "-i", "0.3", "ff02::1%\(iface)"]
+  p.standardOutput = out; p.standardError = FileHandle.nullDevice
+  guard (try? p.run()) != nil else { return nil }
+  let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self); p.waitUntilExit()
+  var seen = Set<String>()
+  for l in text.split(separator: "\n") where l.contains(" bytes from ") {
+    guard let host = l.components(separatedBy: " from ").last?.split(separator: "%").first.map(String.init), seen.insert(host).inserted, host != last else { continue }
+    if let a = probe(host) { UserDefaults.standard.set(host, forKey: "peer"); return a }
+  }
+  return nil
+}
+private func probe(_ host: String) -> sockaddr_in6? {
   guard let fd = boundSocket(SOCK_DGRAM, port: 0) else { return nil }; defer { close(fd) }
-  var t = timeval(tv_sec: 0, tv_usec: 500_000); setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &t, socklen_t(MemoryLayout<timeval>.size))
-  var m = in6_addr(); inet_pton(AF_INET6, "ff02::1", &m)
-  var to = addr6(m, udpPort, if_nametoindex(iface)); let q = Array("TDISC1".utf8)
-  guard withSA(&to, { sendto(fd, q, q.count, 0, $0, $1) }) == q.count else { log("discover: \(String(cString: strerror(errno)))"); return nil }
+  var t = timeval(tv_sec: 0, tv_usec: 300_000); setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &t, socklen_t(MemoryLayout<timeval>.size))
+  var a = in6_addr(); guard inet_pton(AF_INET6, host, &a) == 1 else { return nil }
+  var to = addr6(a, udpPort, if_nametoindex(iface)); let q = Array("TDISC1".utf8)
+  guard withSA(&to, { sendto(fd, q, q.count, 0, $0, $1) }) == q.count else { log("probe: \(String(cString: strerror(errno)))"); return nil }
   var from = sockaddr_in6(), buf = [UInt8](repeating: 0, count: 16), l = socklen_t(MemoryLayout<sockaddr_in6>.size)
   let n = withSA(&from) { p, _ in recvfrom(fd, &buf, 16, 0, p, &l) }
-  guard n == 6, buf[0..<6].elementsEqual("THERE1".utf8), isLinkLocal(from) else { return nil }
-  return from
+  return n == 6 && buf[0..<6].elementsEqual("THERE1".utf8) && isLinkLocal(from) ? from : nil
 }
 
 func percentile(_ a: [Double], _ p: Double) -> Double { if a.isEmpty { return 0 }; let s = a.sorted(); return s[min(s.count - 1, Int(Double(s.count) * p))] }
