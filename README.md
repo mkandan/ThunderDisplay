@@ -7,7 +7,7 @@ Inspired by [Direct Screen Sharing](https://github.com/jaytel0/direct-screen-sha
 ## How it works
 - The host creates a virtual display matching the viewer's screen, captures it with ScreenCaptureKit and encodes it as ProRes 422 LT. A scaled Retina desktop is streamed at its full drawn size (6400x2700 for "looks like 3200x1350"), so text is scaled once, as on the viewer's own desktop. On an M1 Pro, HEVC tops out near 70 fps at 5120x2160; the ProRes engine holds 120.
 - The viewer decodes and draws with Metal, and shows its own pointer so the cursor has no stream delay.
-- Measured M1 Pro to M5: 120 fps encoded with a test pattern, about 115 fps from a real 3840x1620-point desktop in motion while the host's GPU was also training a model. The stream uses about 2 Gb/s. These are 5120x2160 figures; at 6400x2700 the M1 Pro's encoder alone still paces 120 fps under the same load (p50 12.7 ms, ceiling 127 fps, 3.1 Gb/s), so expect fewer frames from a busy desktop. Turn off **Full sharpness** in Settings to stream the panel's 5120x2160 instead: smoother, softer text.
+- Measured M1 Pro to M5: 120 fps encoded with a test pattern, about 115 fps from a real 3840x1620-point desktop in motion while the host's GPU was also training a model. The stream uses about 2 Gb/s. These are 5120x2160 figures; at 6400x2700 the M1 Pro's encoder alone paces 120 fps under training load with little to spare (p50 13-16 ms, ceiling 118-127 fps, 3.1 Gb/s), so expect fewer frames from a busy desktop. Turn off **Full sharpness** in Settings to stream the panel's 5120x2160 instead: smoother, softer text.
 - `bench/enc.swift` measures encoder speed and `bench/sharp.swift` scores each stage's sharpness against a lossless capture.
 
 ## Set up

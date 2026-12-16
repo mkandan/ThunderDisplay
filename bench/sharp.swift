@@ -64,8 +64,8 @@ final class Pattern: NSView {
     let y = tex(0, .r8Unorm), c = tex(1, .rg8Unorm)
     let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false); td.usage = [.renderTarget, .shaderRead]
     let out = dev.makeTexture(descriptor: td)!, p = MTLRenderPassDescriptor(); p.colorAttachments[0].texture = out; p.colorAttachments[0].loadAction = .clear; p.colorAttachments[0].storeAction = .store
-    let cb = q.makeCommandBuffer()!, e = cb.makeRenderCommandEncoder(descriptor: p)!; var s = SIMD2<Float>(1, 1)
-    e.setRenderPipelineState(pso); e.setVertexBytes(&s, length: 8, index: 0); e.setFragmentTexture(CVMetalTextureGetTexture(y), index: 0); e.setFragmentTexture(CVMetalTextureGetTexture(c), index: 1)
+    let cb = q.makeCommandBuffer()!, e = cb.makeRenderCommandEncoder(descriptor: p)!; var s = SIMD2<Float>(1, 1), dim: Float = 1
+    e.setRenderPipelineState(pso); e.setVertexBytes(&s, length: 8, index: 0); e.setFragmentBytes(&dim, length: 4, index: 0); e.setFragmentTexture(CVMetalTextureGetTexture(y), index: 0); e.setFragmentTexture(CVMetalTextureGetTexture(c), index: 1)
     e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3); e.endEncoding(); cb.commit(); cb.waitUntilCompleted()
     return CIImage(mtlTexture: out, options: [.colorSpace: NSNull()])!.transformed(by: CGAffineTransform(scaleX: 1, y: -1).translatedBy(x: 0, y: -CGFloat(h)))
   }
