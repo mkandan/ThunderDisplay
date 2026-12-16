@@ -193,6 +193,7 @@ final class Host: NSObject, NSApplicationDelegate, SCStreamOutput, SCStreamDeleg
   private var teardown: DispatchWorkItem?, cursorTimer: Timer?, lastCursor = 0, synthOn = false
   private var syncOn = false
   private let keys = BrightnessKeys()
+  private var shades: Set<CGWindowID> = [], shadeTimer: Timer?
   private let injector = Injector(), capQ = DispatchQueue(label: "capture", qos: .userInteractive)
 
   func applicationDidFinishLaunching(_ n: Notification) {
@@ -274,7 +275,7 @@ final class Host: NSObject, NSApplicationDelegate, SCStreamOutput, SCStreamDeleg
     teardown = w; DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: w)
   }
   private func stopStream() {
-    synthOn = false; cursorTimer?.invalidate(); cursorTimer = nil; lastCursor = 0
+    synthOn = false; shadeTimer?.invalidate(); shadeTimer = nil; cursorTimer?.invalidate(); cursorTimer = nil; lastCursor = 0
     if let s = stream { stream = nil; s.stopCapture { _ in } }
     pipe?.stop(); pipe = nil
   }
@@ -313,9 +314,31 @@ final class Host: NSObject, NSApplicationDelegate, SCStreamOutput, SCStreamDeleg
         k.colorSpaceName = CGColorSpace.displayP3; k.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2
         let s = SCStream(filter: SCContentFilter(display: d, excludingWindows: []), configuration: k, delegate: self)
         do { try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: self.capQ) } catch { log("output: \(error)"); c.shut(); return }
-        self.stream = s; self.injector.bounds = CGDisplayBounds(id)
+        self.stream = s; self.shades = []; self.injector.bounds = CGDisplayBounds(id)
         s.startCapture { e in if let e { log("startCapture: \(e.localizedDescription)"); c.shut() } else { log("capture running") } }
         self.cursorTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { _ in self.injector.bounds = CGDisplayBounds(id); self.pushCursor(c) }
+        self.shadeTimer?.invalidate(); self.shadeTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in self.hideShades(s, id) }
+        self.hideShades(s, id)
+      }
+    }
+  }
+  /// MonitorControl dims a virtual display with a dark window above everything. Keep it out of the stream.
+  /// Its menus and settings sit on normal layers and stay visible.
+  private func hideShades(_ s: SCStream, _ id: CGDirectDisplayID) {
+    let all = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[CFString: Any]] ?? []
+    let found = Set(all.filter { $0[kCGWindowOwnerName] as? String == "MonitorControl" && ($0[kCGWindowLayer] as? Int ?? 0) > 1_000_000 }.compactMap { $0[kCGWindowNumber] as? CGWindowID })
+    guard stream === s, found != shades else { return }
+    SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: false) { content, _ in
+      DispatchQueue.main.async {
+        guard self.stream === s, let content, let d = content.displays.first(where: { $0.displayID == id }) else { return }
+        let w = content.windows.filter { found.contains($0.windowID) }
+        s.updateContentFilter(SCContentFilter(display: d, excludingWindows: w)) { e in
+          DispatchQueue.main.async {
+            guard self.stream === s else { return }
+            if let e { log("dimming overlay: \(e.localizedDescription)"); return }
+            self.shades = found; log("dimming overlay: left \(w.count) of \(found.count) window(s) out of the stream")
+          }
+        }
       }
     }
   }
