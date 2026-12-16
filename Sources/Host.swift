@@ -71,7 +71,9 @@ final class VirtualScreen {
     d.maxPixelsWide = UInt32(ptW * 2); d.maxPixelsHigh = UInt32(ptH * 2)
     d.sizeInMillimeters = CGSize(width: 930, height: 930 * Double(ptH) / Double(ptW))
     d.redPrimary = CGPoint(x: 0.680, y: 0.320); d.greenPrimary = CGPoint(x: 0.265, y: 0.690); d.bluePrimary = CGPoint(x: 0.150, y: 0.060); d.whitePoint = CGPoint(x: 0.3127, y: 0.3290)
-    display = CGVirtualDisplay(descriptor: d)
+    // macOS can refuse (seen 2026-12-16). Drop the viewer, which reconnects and tries again, rather than crash.
+    guard let v = CGVirtualDisplay(descriptor: d) else { log("macOS refused to create a virtual display"); return nil }
+    display = v
     let s = CGVirtualDisplaySettings(); s.hiDPI = 1
     s.modes = [(ptW * 2, ptH * 2), (ptW, ptH)].map { CGVirtualDisplayMode(width: UInt32($0.0), height: UInt32($0.1), refreshRate: hz) }
     guard display.apply(s), display.displayID != 0 else { log("virtual display rejected"); return nil }
