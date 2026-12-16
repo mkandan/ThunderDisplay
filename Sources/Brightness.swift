@@ -3,26 +3,14 @@ import AppKit
 /// While the virtual desktop is the main display, macOS sends the brightness keys to it.
 /// Catch them and adjust the host's own built-in panel instead.
 final class BrightnessKeys {
-  private typealias Get = @convention(c) (CGDirectDisplayID, UnsafeMutablePointer<Float>) -> Int32
-  private typealias Set = @convention(c) (CGDirectDisplayID, Float) -> Int32
-  private let get: Get?, set: Set?
   private var tap: CFMachPort?
   /// Only take the keys over while the virtual display exists.
   var active: () -> Bool = { false }
   /// Reports the new level after a key press on this Mac.
   var onStep: (Double) -> Void = { _ in }
-  func setPanel(_ v: Double) { if let p = panel, let set { let r = set(p, Float(min(max(v, 0), 1))); log(String(format: "brightness sync: built-in -> %.2f result=%d", v, r)) } }
-  init() {
-    let h = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_LAZY)
-    get = h.flatMap { dlsym($0, "DisplayServicesGetBrightness") }.map { unsafeBitCast($0, to: Get.self) }
-    set = h.flatMap { dlsym($0, "DisplayServicesSetBrightness") }.map { unsafeBitCast($0, to: Set.self) }
-  }
-  private var panel: CGDirectDisplayID? {
-    var ids = [CGDirectDisplayID](repeating: 0, count: 16), n: UInt32 = 0; CGGetOnlineDisplayList(16, &ids, &n)
-    return ids[0..<Int(n)].first { CGDisplayIsBuiltin($0) != 0 }
-  }
+  var panel: CGDirectDisplayID? { ScreenHardware.online().first { CGDisplayIsBuiltin($0) != 0 } }
   func start() {
-    guard tap == nil, get != nil, set != nil else { log("brightness keys: display services unavailable"); return }
+    guard tap == nil else { return }
     let mask = CGEventMask(1 << 14 | 1 << CGEventType.keyDown.rawValue | 1 << CGEventType.keyUp.rawValue)  // 14 = system-defined media keys
     // At the HID level, so apps such as MonitorControl, which listen per session, can't take the keys first.
     tap = CGEvent.tapCreate(tap: .cghidEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask, callback: { _, type, e, ref in
@@ -48,11 +36,11 @@ final class BrightnessKeys {
     return true
   }
   @discardableResult private func step(_ p: CGDirectDisplayID, _ up: Bool, fine: Bool) -> Bool {
-    var v: Float = 0; guard let get, let set, get(p, &v) == 0 else { log("brightness: can't read panel"); return false }
-    let n = min(max(v + (up ? 1 : -1) * (fine ? 1.0 / 64 : 1.0 / 16), 0), 1), r = set(p, n)
-    log(String(format: "brightness: built-in %.2f -> %.2f result=%d", v, n, r))
-    if r == 0 { onStep(Double(n)) }
-    return r == 0
+    guard let v = ScreenHardware.panelRead(p) else { log("brightness: can't read panel"); return false }
+    let n = min(max(v + (up ? 1 : -1) * (fine ? 1.0 / 64 : 1.0 / 16), 0), 1), ok = ScreenHardware.panelWrite(p, n)
+    log(String(format: "brightness: built-in %.2f -> %.2f %@", v, n, ok ? "ok" : "refused"))
+    if ok { onStep(n) }
+    return ok
   }
-  func resetVirtual(_ id: CGDirectDisplayID) { if let set { log("virtual display brightness reset result=\(set(id, 1))") } }
+  func resetVirtual(_ id: CGDirectDisplayID) { log("virtual display brightness reset \(ScreenHardware.panelWrite(id, 1) ? "ok" : "refused")") }
 }

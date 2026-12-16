@@ -11,9 +11,11 @@ func log(_ s: String) {
   logLock.lock(); defer { logLock.unlock() }
   let line = "\(ISO8601DateFormatter().string(from: Date())) \(s)\n"
   FileHandle.standardError.write(line.data(using: .utf8)!)
+  #if !TESTS
   let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/ThunderDesk.log")
   if let h = try? FileHandle(forWritingTo: url) { _ = try? h.seekToEnd(); try? h.write(contentsOf: line.data(using: .utf8)!); try? h.close() }
   else { try? line.write(to: url, atomically: true, encoding: .utf8) }
+  #endif
 }
 
 enum Msg: UInt8 { case video = 1, cursor, pong, openSettings, brightness, hello = 10, ping, input, visible }
@@ -33,16 +35,25 @@ struct Packer {
   var d = Data()
   mutating func f(_ v: Double) { withUnsafeBytes(of: v) { d.append(contentsOf: $0) } }
   mutating func u(_ v: UInt32) { withUnsafeBytes(of: v) { d.append(contentsOf: $0) } }
+  mutating func s(_ v: String) { let b = Data(v.prefix(60).utf8.prefix(200)); u(UInt32(b.count)); d.append(b) }
 }
 struct Unpacker {
   let d: Data; var o = 0
+  /// Set once anything was missing; the values read are then placeholders.
+  private(set) var short = false
   init(_ d: Data) { self.d = d }
   mutating func take<T>(_ z: T) -> T {
-    let n = MemoryLayout<T>.size; guard o + n <= d.count else { return z }
+    let n = MemoryLayout<T>.size; guard o + n <= d.count else { short = true; return z }
     var v = z; withUnsafeMutableBytes(of: &v) { p in _ = d.copyBytes(to: p, from: d.startIndex + o ..< d.startIndex + o + n) }; o += n; return v
   }
   mutating func f() -> Double { take(0.0) }
   mutating func u() -> UInt32 { take(UInt32(0)) }
+  /// Short text from the other Mac, made safe to show in a menu.
+  mutating func s() -> String? {
+    let n = Int(u()); guard !short, n <= 200, o + n <= d.count else { short = true; return nil }
+    let t = String(decoding: rest.prefix(n), as: UTF8.self); o += n
+    return String(String.UnicodeScalarView(t.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) && !CharacterSet.newlines.contains($0) }))
+  }
   var rest: Data { d.dropFirst(o) }
 }
 
@@ -84,8 +95,12 @@ final class Conn {
   }
   func header() -> (Msg, Int)? {
     var h = [UInt8](repeating: 0, count: 5)
-    guard readExact(&h, 5), let m = Msg(rawValue: h[4]) else { return nil }
-    return (m, Int(h[0]) | Int(h[1]) << 8 | Int(h[2]) << 16 | Int(h[3]) << 24)
+    while readExact(&h, 5) {
+      let n = Int(h[0]) | Int(h[1]) << 8 | Int(h[2]) << 16 | Int(h[3]) << 24
+      if let m = Msg(rawValue: h[4]) { return (m, n) }
+      guard body(n) != nil else { return nil }  // a newer app's message: skip it
+    }
+    return nil
   }
   func body(_ n: Int) -> Data? {
     guard n <= 8 << 20 else { return nil }; if n == 0 { return Data() }
@@ -156,6 +171,7 @@ private func probe(_ host: String) -> sockaddr_in6? {
 
 func percentile(_ a: [Double], _ p: Double) -> Double { if a.isEmpty { return 0 }; let s = a.sorted(); return s[min(s.count - 1, Int(Double(s.count) * p))] }
 
+#if !TESTS
 @main enum Main {
   static func main() {
     signal(SIGPIPE, SIG_IGN)
@@ -163,3 +179,4 @@ func percentile(_ a: [Double], _ p: Double) -> Double { if a.isEmpty { return 0 
     if role == "host" { runHost() } else { runClient() }
   }
 }
+#endif

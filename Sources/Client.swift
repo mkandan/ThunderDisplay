@@ -10,11 +10,11 @@ using namespace metal;
 struct V { float4 p [[position]]; float2 t; };
 vertex V vs(uint i [[vertex_id]], constant float2 &s [[buffer(0)]]) {
   float2 c = float2((i << 1) & 2, i & 2); V o; o.p = float4((c * 2 - 1) * s * float2(1, -1), 0, 1); o.t = c; return o; }
-fragment float4 fs(V v [[stage_in]], texture2d<float> y [[texture(0)]], texture2d<float> c [[texture(1)]]) {
+fragment float4 fs(V v [[stage_in]], texture2d<float> y [[texture(0)]], texture2d<float> c [[texture(1)]], constant float &dim [[buffer(0)]]) {
   if (any(v.t > 1)) return float4(0, 0, 0, 1);
   constexpr sampler s(filter::linear, address::clamp_to_edge);
   float l = (y.sample(s, v.t).r * 255 - 16) / 219; float2 u = (c.sample(s, v.t).rg * 255 - 128) / 224;
-  return float4(saturate(float3(l + 1.5748 * u.y, l - 0.1873 * u.x - 0.4681 * u.y, l + 1.8556 * u.x)), 1); }
+  return float4(saturate(float3(l + 1.5748 * u.y, l - 0.1873 * u.x - 0.4681 * u.y, l + 1.8556 * u.x)) * dim, 1); }
 """
 
 final class Renderer: NSObject, CAMetalDisplayLinkDelegate {
@@ -25,6 +25,10 @@ final class Renderer: NSObject, CAMetalDisplayLinkDelegate {
   private let wake = DispatchSemaphore(value: 0), mode = ProcessInfo.processInfo.environment["TD_DRAW"] ?? "arrival"
   private var arrive: [Double] = [], commitMs: [Double] = [], hidden = 0
   private var latest: (CVPixelBuffer, Double)?, redraw: CVPixelBuffer?, dirty = false
+  private var dim: Float = 1
+  /// Darkens the picture only. The lowest setting stays readable, so the desktop can't be lost in the dark.
+  func setLevel(_ v: Double) { lock.lock(); dim = Self.gain(v); lock.unlock(); invalidate() }
+  static func gain(_ v: Double) -> Float { Float(0.15 + 0.85 * min(max(v, 0), 1)) }
   var clockOffset = 0.0  // host clock minus this Mac's clock, ms
   private var lat: [Double] = [], gaps: [Double] = [], lastPresent = 0.0, shown = 0, replaced = 0, lastLog = nowMs()
   override init() {
@@ -53,7 +57,7 @@ final class Renderer: NSObject, CAMetalDisplayLinkDelegate {
   func invalidate() { lock.lock(); dirty = true; lock.unlock(); wake.signal() }
   func metalDisplayLink(_ l: CAMetalDisplayLink, needsUpdate u: CAMetalDisplayLink.Update) { draw(u.drawable) }
   private func draw(_ dr: CAMetalDrawable) {
-    lock.lock(); let f = latest; latest = nil; let again = dirty; dirty = false; if let f { redraw = f.0 }; let pb = redraw; lock.unlock()
+    lock.lock(); let f = latest; latest = nil; let again = dirty; dirty = false; if let f { redraw = f.0 }; let pb = redraw; var dim = self.dim; lock.unlock()
     guard f != nil || again, let pb, let cache, let cb = q.makeCommandBuffer() else { return }
     func tex(_ i: Int, _ fmt: MTLPixelFormat) -> CVMetalTexture? {
       var t: CVMetalTexture?
@@ -66,7 +70,7 @@ final class Renderer: NSObject, CAMetalDisplayLinkDelegate {
     var s = va > da ? SIMD2<Float>(1, Float(da / va)) : SIMD2<Float>(Float(va / da), 1)
     let e = cb.makeRenderCommandEncoder(descriptor: pass)!
     // Quad drawn as a strip of 4 so letterboxed edges stay black.
-    e.setRenderPipelineState(pso); e.setVertexBytes(&s, length: 8, index: 0); e.setFragmentTexture(CVMetalTextureGetTexture(y), index: 0); e.setFragmentTexture(CVMetalTextureGetTexture(c), index: 1)
+    e.setRenderPipelineState(pso); e.setVertexBytes(&s, length: 8, index: 0); e.setFragmentBytes(&dim, length: 4, index: 0); e.setFragmentTexture(CVMetalTextureGetTexture(y), index: 0); e.setFragmentTexture(CVMetalTextureGetTexture(c), index: 1)
     e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3); e.endEncoding()
     if let t = f?.1 { dr.addPresentedHandler { [weak self] d in self?.note(d.presentedTime * 1000, t) } }
     cb.addCompletedHandler { _ in withExtendedLifetime((y, c, pb)) {} }
@@ -215,7 +219,7 @@ final class RemoteView: NSView {
 }
 
 final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
-  private let r = Renderer(); private let sync = BrightnessSync(); private var rx: Receiver!, view: RemoteView!, win: NSWindow!, tap: CFMachPort?, axTimer: Timer?, settings: NSPanel?, item: NSStatusItem?
+  private let r = Renderer(); private let screens = Screens(); private lazy var sync = BrightnessSync(screens); private lazy var link = ScreenLink(screens, host: false); private var sliders: SliderMenu?, rx: Receiver!, view: RemoteView!, win: NSWindow!, tap: CFMachPort?, axTimer: Timer?, settings: NSPanel?, item: NSStatusItem?
   private let windowed = CommandLine.arguments.contains("--windowed")
   func applicationDidFinishLaunching(_ n: Notification) {
     Pref.register()
@@ -223,10 +227,12 @@ final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
     rx = Receiver(r); view = RemoteView(r, rx); setHello(scr)
     win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 1280 * view.video.height / view.video.width), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
     win.title = Pref.label; win.contentView = view; win.delegate = self; win.collectionBehavior = [.fullScreenPrimary]; win.isReleasedWhenClosed = false; win.backgroundColor = .black; win.center()
-    rx.onState = { [weak self] up, s in guard let self else { return }; self.view.live = up && s.isEmpty; self.view.markers.update(live: self.view.live); if self.view.live { self.sync.update(enabled: Pref.on(Pref.sync)) } else { self.sync.stop() }; self.view.status(s) }
+    rx.onState = { [weak self] up, s in guard let self else { return }; if up { self.link.connect() } else { self.link.disconnect() }; self.view.live = up && s.isEmpty; self.link.streaming = self.view.live; self.view.markers.update(live: self.view.live); if self.view.live { self.sync.update(enabled: Pref.on(Pref.sync)) } else { self.sync.stop() }; self.view.status(s) }
     sync.send = { [weak self] in self?.rx.send(.brightness, $0) }
     sync.display = { [weak self] in (self?.win.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) ?? CGMainDisplayID() }
-    rx.onBrightness = { [weak self] d in var u = Unpacker(d); if u.u() == 3 { self?.toggleSync() } else { self?.sync.apply(d) } }
+    screens.onLinkedMove = { [weak self] in self?.sync.moved($0) }; link.send = { [weak self] in self?.rx.send(.brightness, $0) }
+    link.startStream(name: { Pref.label }) { [weak self] in self?.r.setLevel($0) }; markLinked()
+    rx.onBrightness = { [weak self] d in guard let self, !self.link.receive(d) else { return }; var u = Unpacker(d); if u.u() == 3 { self.toggleSync() } else { self.sync.apply(d) } }
     rx.onSettings = { [weak self] in self?.openSettings() }
     rx.onCursor = { [weak self] in self?.view.setCursor($0) }
     menu(); win.makeFirstResponder(view)
@@ -236,7 +242,7 @@ final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
       self.view.key(e.type, e.keyCode, e.modifierFlags, e.type == .keyDown && e.isARepeat); return e.type == .flagsChanged ? e : nil
     }
     if windowed { win.setContentSize(NSSize(width: 960, height: 960 * view.video.height / view.video.width)); win.level = .floating; win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]; win.orderFrontRegardless() } else { win.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.win.toggleFullScreen(nil) } }
-    NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.view.markers.needsLayout = true; if self?.win.title != Pref.label { self?.win.title = Pref.label } }
+    NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.view.markers.needsLayout = true; if self?.win.title != Pref.label { self?.win.title = Pref.label; self?.link.streamChanged() } }
     NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self?.followScreen() } }
     NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
       guard let self else { return }; if self.win.isOnActiveSpace { self.view.markers.arrive() } else { self.view.markers.leave() }
@@ -266,19 +272,19 @@ final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
   private var roomy: Bool { CommandLine.arguments.contains("--roomy") || (!CommandLine.arguments.contains("--fast") && Pref.on(Pref.roomy)) }
   /// Keeps following this Mac's display when its resolution changes or the window moves to another screen.
   private func followScreen() {
-    guard let s = win.screen else { return }
+    guard let s = win.screen else { return }; markLinked()
     let old = rx.hello; setHello(s); if rx.hello != old { view.releaseAll(); rx.conn?.shut() }
   }
   func windowDidChangeScreen(_ n: Notification) { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.followScreen() } }
   private func resize() { view.releaseAll(); setHello(win.screen ?? NSScreen.main!); rx.conn?.shut() }
-  @objc private func toggleSync() {
-    UserDefaults.standard.set(!Pref.on(Pref.sync), forKey: Pref.sync)
-    if view.live { sync.update(enabled: Pref.on(Pref.sync)) }
-  }
+  @objc private func toggleSync() { UserDefaults.standard.set(!Pref.on(Pref.sync), forKey: Pref.sync); syncChanged() }
+  private func syncChanged() { markLinked(); if view.live { sync.update(enabled: Pref.on(Pref.sync)) } }
+  /// Sync pairs the screen showing the remote desktop with the host's built-in panel.
+  private func markLinked() { let id = sync.display(), on = Pref.on(Pref.sync); screens.link { on && $0.id == id } }
   func validateMenuItem(_ i: NSMenuItem) -> Bool { if i.action == #selector(toggleSync) { i.state = Pref.on(Pref.sync) ? .on : .off }; return true }
   @objc private func openSettings() {
     if settings == nil {
-      let h = NSHostingController(rootView: SettingsView(sizeChanged: { [weak self] in self?.resize() }, syncChanged: { [weak self] in guard let self, self.view.live else { return }; self.sync.update(enabled: Pref.on(Pref.sync)) }, shortcuts: { [weak self] in self?.askTap() }))
+      let h = NSHostingController(rootView: SettingsView(sizeChanged: { [weak self] in self?.resize() }, syncChanged: { [weak self] in self?.syncChanged() }, shortcuts: { [weak self] in self?.askTap() }))
       let w = NSPanel(contentViewController: h); w.title = "ThunderDesk Settings"; w.styleMask = [.titled, .closable, .nonactivatingPanel]
       // Opens over the full-screen desktop instead of jumping to another Space.
       w.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]; w.level = .floating; w.isReleasedWhenClosed = false; w.hidesOnDeactivate = false; settings = w
@@ -297,7 +303,7 @@ final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
       item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
       item?.button?.image = menuIcon()
       let d = NSMenu(); d.addItem(withTitle: "Keep Brightness in Sync", action: #selector(toggleSync), keyEquivalent: "").target = self; d.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: "").target = self; d.addItem(.separator())
-      d.addItem(withTitle: "Quit ThunderDesk", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""); item?.menu = d
+      d.addItem(withTitle: "Quit ThunderDesk", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""); item?.menu = d; sliders = SliderMenu(link, in: d)
     }
   }
   /// System-wide shortcuts such as ⌘Space and the Spotlight key only reach the other Mac with Accessibility permission.
