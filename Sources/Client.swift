@@ -215,7 +215,7 @@ final class RemoteView: NSView {
 }
 
 final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
-  private let r = Renderer(); private let sync = BrightnessSync(); private var rx: Receiver!, view: RemoteView!, win: NSWindow!, tap: CFMachPort?, axTimer: Timer?, settings: NSPanel?, item: NSStatusItem?
+  private let r = Renderer(); private let screens = Screens(); private lazy var sync = BrightnessSync(screens); private lazy var link = ScreenLink(screens, host: false); private var sliders: SliderMenu?, rx: Receiver!, view: RemoteView!, win: NSWindow!, tap: CFMachPort?, axTimer: Timer?, settings: NSPanel?, item: NSStatusItem?
   private let windowed = CommandLine.arguments.contains("--windowed")
   func applicationDidFinishLaunching(_ n: Notification) {
     Pref.register()
@@ -223,10 +223,12 @@ final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
     rx = Receiver(r); view = RemoteView(r, rx); setHello(scr)
     win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 1280 * view.video.height / view.video.width), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
     win.title = Pref.label; win.contentView = view; win.delegate = self; win.collectionBehavior = [.fullScreenPrimary]; win.isReleasedWhenClosed = false; win.backgroundColor = .black; win.center()
-    rx.onState = { [weak self] up, s in guard let self else { return }; self.view.live = up && s.isEmpty; self.view.markers.update(live: self.view.live); if self.view.live { self.sync.update(enabled: Pref.on(Pref.sync)) } else { self.sync.stop() }; self.view.status(s) }
+    rx.onState = { [weak self] up, s in guard let self else { return }; if up { self.link.connect() } else { self.link.disconnect() }; self.view.live = up && s.isEmpty; self.view.markers.update(live: self.view.live); if self.view.live { self.sync.update(enabled: Pref.on(Pref.sync)) } else { self.sync.stop() }; self.view.status(s) }
     sync.send = { [weak self] in self?.rx.send(.brightness, $0) }
     sync.display = { [weak self] in (self?.win.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) ?? CGMainDisplayID() }
-    rx.onBrightness = { [weak self] d in var u = Unpacker(d); if u.u() == 3 { self?.toggleSync() } else { self?.sync.apply(d) } }
+    screens.onLinkedMove = { [weak self] in self?.sync.moved($0) }; link.send = { [weak self] in self?.rx.send(.brightness, $0) }
+    markLinked()
+    rx.onBrightness = { [weak self] d in guard let self, !self.link.receive(d) else { return }; var u = Unpacker(d); if u.u() == 3 { self.toggleSync() } else { self.sync.apply(d) } }
     rx.onSettings = { [weak self] in self?.openSettings() }
     rx.onCursor = { [weak self] in self?.view.setCursor($0) }
     menu(); win.makeFirstResponder(view)
@@ -266,19 +268,19 @@ final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
   private var roomy: Bool { CommandLine.arguments.contains("--roomy") || (!CommandLine.arguments.contains("--fast") && Pref.on(Pref.roomy)) }
   /// Keeps following this Mac's display when its resolution changes or the window moves to another screen.
   private func followScreen() {
-    guard let s = win.screen else { return }
+    guard let s = win.screen else { return }; markLinked()
     let old = rx.hello; setHello(s); if rx.hello != old { view.releaseAll(); rx.conn?.shut() }
   }
   func windowDidChangeScreen(_ n: Notification) { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.followScreen() } }
   private func resize() { view.releaseAll(); setHello(win.screen ?? NSScreen.main!); rx.conn?.shut() }
-  @objc private func toggleSync() {
-    UserDefaults.standard.set(!Pref.on(Pref.sync), forKey: Pref.sync)
-    if view.live { sync.update(enabled: Pref.on(Pref.sync)) }
-  }
+  @objc private func toggleSync() { UserDefaults.standard.set(!Pref.on(Pref.sync), forKey: Pref.sync); syncChanged() }
+  private func syncChanged() { markLinked(); if view.live { sync.update(enabled: Pref.on(Pref.sync)) } }
+  /// Sync pairs the screen showing the remote desktop with the host's built-in panel.
+  private func markLinked() { let id = sync.display(), on = Pref.on(Pref.sync); screens.link { on && $0.id == id } }
   func validateMenuItem(_ i: NSMenuItem) -> Bool { if i.action == #selector(toggleSync) { i.state = Pref.on(Pref.sync) ? .on : .off }; return true }
   @objc private func openSettings() {
     if settings == nil {
-      let h = NSHostingController(rootView: SettingsView(sizeChanged: { [weak self] in self?.resize() }, syncChanged: { [weak self] in guard let self, self.view.live else { return }; self.sync.update(enabled: Pref.on(Pref.sync)) }, shortcuts: { [weak self] in self?.askTap() }))
+      let h = NSHostingController(rootView: SettingsView(sizeChanged: { [weak self] in self?.resize() }, syncChanged: { [weak self] in self?.syncChanged() }, shortcuts: { [weak self] in self?.askTap() }))
       let w = NSPanel(contentViewController: h); w.title = "ThunderDesk Settings"; w.styleMask = [.titled, .closable, .nonactivatingPanel]
       // Opens over the full-screen desktop instead of jumping to another Space.
       w.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]; w.level = .floating; w.isReleasedWhenClosed = false; w.hidesOnDeactivate = false; settings = w
@@ -297,7 +299,7 @@ final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
       item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
       item?.button?.image = menuIcon()
       let d = NSMenu(); d.addItem(withTitle: "Keep Brightness in Sync", action: #selector(toggleSync), keyEquivalent: "").target = self; d.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: "").target = self; d.addItem(.separator())
-      d.addItem(withTitle: "Quit ThunderDesk", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""); item?.menu = d
+      d.addItem(withTitle: "Quit ThunderDesk", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""); item?.menu = d; sliders = SliderMenu(link, in: d)
     }
   }
   /// System-wide shortcuts such as ⌘Space and the Spotlight key only reach the other Mac with Accessibility permission.

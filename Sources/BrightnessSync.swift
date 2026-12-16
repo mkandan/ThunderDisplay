@@ -3,18 +3,12 @@ import AppKit
 /// Optional link between the two Macs' brightness. Off: nothing is read, sent or applied.
 /// On: the host adopts this Mac's level, then a change on either side is copied to the other.
 final class BrightnessSync {
-  private typealias Get = @convention(c) (CGDirectDisplayID, UnsafeMutablePointer<Float>) -> Int32
-  private typealias Set = @convention(c) (CGDirectDisplayID, Float) -> Int32
-  private let q = DispatchQueue(label: "brightness"), get: Get?, set: Set?
+  private let q = DispatchQueue(label: "brightness"), screens: Screens
   private var on = false, last: Double?, quietUntil = 0.0, timer: DispatchSourceTimer?
   var send: (Data) -> Void = { _ in }
   var display: () -> CGDirectDisplayID = { CGMainDisplayID() }
-  init() {
-    let h = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_LAZY)
-    get = h.flatMap { dlsym($0, "DisplayServicesGetBrightness") }.map { unsafeBitCast($0, to: Get.self) }
-    set = h.flatMap { dlsym($0, "DisplayServicesSetBrightness") }.map { unsafeBitCast($0, to: Set.self) }
-  }
-  // kind: 0 sync off, 1 sync on, 2 level, 3 host asks the viewer to flip the setting
+  init(_ screens: Screens) { self.screens = screens }
+  // kind: 0 sync off, 1 sync on, 2 level, 3 host asks the viewer to flip the setting. ScreenLink adds 4 to 6.
   static func message(_ kind: UInt32, _ level: Double = 0) -> Data { var p = Packer(); p.u(kind); p.f(level); return p.d }
 
   /// Call on connect and whenever the setting changes.
@@ -33,8 +27,11 @@ final class BrightnessSync {
   func apply(_ d: Data) {
     var u = Unpacker(d); guard u.u() == 2 else { return }; let v = u.f(); guard (0...1).contains(v) else { return }
     let id = display()
-    q.async { [self] in guard on else { return }; write(id, v); last = v; quietUntil = nowMs() + 1200 }
+    q.async { [self] in guard on else { return }; screens.set(id, v, announce: false); settle(v) }
   }
+  /// The slider of the screen kept in sync was moved on this Mac, or from the other one.
+  func moved(_ v: Double) { q.async { [self] in guard on else { return }; settle(v); send(Self.message(2, v)) } }
+  private func settle(_ v: Double) { last = v; quietUntil = nowMs() + 2000 }  // monitors take a moment to report a change
   private func poll() {
     let id = DispatchQueue.main.sync { display() }
     guard let v = read(id) else { return }
@@ -43,21 +40,5 @@ final class BrightnessSync {
     guard let l = last, nowMs() > quietUntil, abs(v - l) >= 0.02 else { return }
     send(Self.message(2, v)); log(String(format: "brightness sync: sent %.2f", v))
   }
-  private func read(_ id: CGDirectDisplayID) -> Double? {
-    var f: Float = 0; if let get, get(id, &f) == 0 { return Double(f) }
-    return better(["get", "-displayID=\(id)", "-brightness"]).flatMap { Double($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
-  }
-  private func write(_ id: CGDirectDisplayID, _ v: Double) {
-    if let set, set(id, Float(v)) == 0 { return }
-    if better(["set", "-displayID=\(id)", String(format: "-brightness=%.3f", v)]) == nil { log("brightness sync: can't set this display") }
-  }
-  /// macOS can't control most third-party monitors, so go through BetterDisplay when it is running.
-  private func better(_ a: [String]) -> String? {
-    guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: "pro.betterdisplay.BetterDisplay").first, let exe = app.executableURL else { return nil }
-    let p = Process(), o = Pipe(); p.executableURL = exe; p.arguments = a; p.standardOutput = o; p.standardError = FileHandle.nullDevice
-    guard (try? p.run()) != nil else { return nil }
-    let kill = DispatchWorkItem { p.terminate() }; DispatchQueue.global().asyncAfter(deadline: .now() + 3, execute: kill)
-    let d = o.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit(); kill.cancel()
-    return p.terminationStatus == 0 ? String(decoding: d, as: UTF8.self) : nil
-  }
+  private func read(_ id: CGDirectDisplayID) -> Double? { ScreenHardware.real.read(id) ?? ScreenHardware.real.slowRead(id).0 }
 }

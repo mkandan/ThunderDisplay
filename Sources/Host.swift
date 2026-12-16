@@ -191,8 +191,10 @@ final class Host: NSObject, NSApplicationDelegate, SCStreamOutput, SCStreamDeleg
   let synthetic = CommandLine.arguments.contains("--synthetic")
   private var item: NSStatusItem?, screen: VirtualScreen?, stream: SCStream?, pipe: Pipeline?, conn: Conn?
   private var teardown: DispatchWorkItem?, cursorTimer: Timer?, lastCursor = 0, synthOn = false
-  private var syncOn = false
-  private let keys = BrightnessKeys()
+  private var syncOn = false { didSet { let on = syncOn; screens.link { on && $0.builtin } } }
+  private let keys = BrightnessKeys(), screens = Screens()
+  private lazy var link = ScreenLink(screens, host: true)
+  private var sliders: SliderMenu?
   private var shades: Set<CGWindowID> = [], shadeTimer: Timer?
   private let injector = Injector(), capQ = DispatchQueue(label: "capture", qos: .userInteractive)
 
@@ -202,13 +204,17 @@ final class Host: NSObject, NSApplicationDelegate, SCStreamOutput, SCStreamDeleg
       item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
       item?.button?.image = menuIcon()
       let m = NSMenu(); m.addItem(withTitle: "ThunderDesk Host", action: nil, keyEquivalent: ""); m.addItem(withTitle: "Keep Brightness in Sync", action: #selector(toggleSync), keyEquivalent: "").target = self; m.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: "").target = self; m.addItem(.separator()); m.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""); item?.menu = m
+      link.send = { [weak self] d in DispatchQueue.main.sync { self?.conn }?.send(.brightness, d) }
+      // Only called while the built-in panel is kept in sync.
+      screens.onLinkedMove = { [weak self] v in self?.link.post(BrightnessSync.message(2, v)) }
+      sliders = SliderMenu(link, in: m, at: 1)
       let sc = CGPreflightScreenCaptureAccess(), ax = AXIsProcessTrusted()
       log("host start: screenRecording=\(sc) accessibility=\(ax)")
       if !sc { CGRequestScreenCaptureAccess() }
       if !ax { AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) }
     }
     if !synthetic { keys.active = { [weak self] in self?.screen != nil }
-      keys.onStep = { [weak self] v in guard let self, self.syncOn, let c = self.conn else { return }; DispatchQueue.global(qos: .userInteractive).async { c.send(.brightness, BrightnessSync.message(2, v)) } }
+      keys.onStep = { [weak self] v in guard let self, self.syncOn else { return }; self.link.post(BrightnessSync.message(2, v)) }
       keys.start() }
     Thread.detachNewThread { self.answerDiscovery() }
     Thread.detachNewThread { self.listenLoop(key) }
@@ -250,7 +256,7 @@ final class Host: NSObject, NSApplicationDelegate, SCStreamOutput, SCStreamDeleg
     }
   }
   private func serve(_ c: Conn) {
-    DispatchQueue.main.sync { self.conn?.shut(); self.conn = c; self.syncOn = false }
+    DispatchQueue.main.sync { self.conn?.shut(); self.conn = c; self.syncOn = false; if !self.synthetic { self.link.disconnect(); self.link.connect() } }
     log("viewer connected")
     while let (m, n) = c.header(), let d = c.body(n) {
       switch m {
@@ -259,9 +265,9 @@ final class Host: NSObject, NSApplicationDelegate, SCStreamOutput, SCStreamDeleg
       case .input: if !synthetic { DispatchQueue.main.async { if self.conn === c { self.injector.handle(d) } } }
       case .brightness:
         if !synthetic { DispatchQueue.main.async {
-          guard self.conn === c else { return }
-          var u = Unpacker(d); let kind = u.u(), v = u.f()
-          if kind == 2 { if self.syncOn { self.keys.setPanel(v) } } else { self.syncOn = kind == 1; log("brightness sync \(self.syncOn ? "on" : "off")") }
+          guard self.conn === c, !self.link.receive(d) else { return }
+          var u = Unpacker(d); let kind = u.u(), v = u.f(); guard !u.short else { return }
+          if kind == 2 { if self.syncOn, let p = self.keys.panel { self.screens.set(p, v, announce: false) } } else if kind <= 1 { self.syncOn = kind == 1; log("brightness sync \(self.syncOn ? "on" : "off")") }
         } }
       default: break
       }
@@ -270,7 +276,7 @@ final class Host: NSObject, NSApplicationDelegate, SCStreamOutput, SCStreamDeleg
   }
   private func ended(_ c: Conn) {
     guard conn === c else { return }
-    injector.releaseAll(); stopStream(); conn = nil; syncOn = false
+    injector.releaseAll(); stopStream(); conn = nil; syncOn = false; link.disconnect()
     let w = DispatchWorkItem { [weak self] in self?.screen = nil; log("virtual display removed") }
     teardown = w; DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: w)
   }
