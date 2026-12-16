@@ -234,13 +234,23 @@ final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // A scaled Retina desktop renders larger than the panel; stream the panel's real pixels.
     let ms = CGDisplayCopyAllDisplayModes(id, [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary) as? [CGDisplayMode] ?? []
     if let n = ms.filter({ $0.ioFlags & 0x0200_0000 != 0 }).max(by: { $0.pixelWidth < $1.pixelWidth }), n.pixelWidth < Int(px.width) { px = CGSize(width: n.pixelWidth, height: n.pixelHeight) }
-    var p = Packer(); p.u(UInt32(px.width)); p.u(UInt32(px.height)); p.u(UInt32(s.frame.width)); p.u(UInt32(s.frame.height)); p.f(Double(max(s.maximumFramesPerSecond, 60))); p.u(CommandLine.arguments.contains("--test-pattern") ? 1 : 0)
-    rx.hello = p.d; view.video = px; log("asking for \(Int(px.width))x\(Int(px.height)), desktop \(Int(s.frame.width))x\(Int(s.frame.height)), \(s.maximumFramesPerSecond) Hz")
+    // Sharp: the desktop is drawn at exactly the streamed pixels, the lightest load for the host's GPU.
+    // Roomy: same workspace size as this Mac, drawn larger and scaled down.
+    let big = roomy, w = big ? s.frame.width : px.width / 2, h = big ? s.frame.height : px.height / 2
+    var p = Packer(); p.u(UInt32(px.width)); p.u(UInt32(px.height)); p.u(UInt32(w)); p.u(UInt32(h)); p.f(Double(max(s.maximumFramesPerSecond, 60))); p.u(CommandLine.arguments.contains("--test-pattern") ? 1 : 0)
+    rx.hello = p.d; view.video = px; log("asking for \(Int(px.width))x\(Int(px.height)), desktop \(Int(w))x\(Int(h)), \(s.maximumFramesPerSecond) Hz")
+  }
+  private var roomy: Bool { CommandLine.arguments.contains("--roomy") || (!CommandLine.arguments.contains("--fast") && UserDefaults.standard.bool(forKey: "roomy")) }
+  @objc private func pickSize(_ i: NSMenuItem) {
+    UserDefaults.standard.set(i.tag == 1, forKey: "roomy"); i.menu?.items.filter { $0.action == #selector(pickSize(_:)) }.forEach { $0.state = $0.tag == i.tag ? .on : .off }
+    view.releaseAll(); setHello(win.screen ?? NSScreen.main!); rx.conn?.shut()
   }
   private func menu() {
     let bar = NSMenu(), a = NSMenuItem(); bar.addItem(a); let m = NSMenu(); a.submenu = m
     m.addItem(withTitle: "Send ⌘Tab and ⌘Space to the Other Mac…", action: #selector(askTap), keyEquivalent: "").target = self
     let f = m.addItem(withTitle: "Toggle Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f"); f.keyEquivalentModifierMask = [.control, .option, .command]
+    m.addItem(.separator())
+    for (t, n) in [(0, "Larger Text, Smoothest"), (1, "More Space, Heavier on the Other Mac")] { let i = m.addItem(withTitle: n, action: #selector(pickSize(_:)), keyEquivalent: ""); i.target = self; i.tag = t; i.state = (t == 1) == roomy ? .on : .off }
     m.addItem(.separator())
     let q = m.addItem(withTitle: "Quit ThunderDesk", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"); q.keyEquivalentModifierMask = [.control, .option, .command]
     NSApp.mainMenu = bar
