@@ -94,7 +94,7 @@ final class Receiver {
   init(_ r: Renderer) { self.r = r }
   func start() { Thread.detachNewThread { while true { self.session(); usleep(700_000) } } }
   private(set) var inputs = 0
-  func send(_ m: Msg, _ d: Data) { if m == .input { inputs += 1; if inputs == 1 || inputs % 200 == 0 { log("input events sent: \(inputs)") } }; conn?.send(m, d) }
+  func send(_ m: Msg, _ d: Data) { if m == .input { inputs += 1; if inputs == 1 || inputs == 20 || inputs % 500 == 0 { log("input events sent: \(inputs)") } }; conn?.send(m, d) }
   private func state(_ up: Bool, _ s: String) { DispatchQueue.main.async { self.onState(up, s) } }
   private func session() {
     guard let key = loadKey() else { state(false, "Pairing key missing"); return }

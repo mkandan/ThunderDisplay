@@ -109,14 +109,25 @@ final class Injector {
   private let src = CGEventSource(stateID: .hidSystemState)
   private var keys = Set<UInt16>(), mods = Set<UInt16>(), buttons = Set<Int>(), last = CGPoint.zero
   var bounds = CGRect.zero
+  private var received = 0, checked = false
+  func newSession() { received = 0; checked = false }
+  /// Confirms once per connection that macOS really moved the pointer.
+  private func verify(_ p: CGPoint) {
+    guard !checked else { return }; checked = true
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.005) {
+      guard let l = CGEvent(source: nil)?.location else { return }
+      log(String(format: "control check: asked pointer (%.0f,%.0f), now (%.0f,%.0f), accessibility=%@", p.x, p.y, l.x, l.y, AXIsProcessTrusted() ? "true" : "false"))
+    }
+  }
   // kind: 0 move/drag, 1 button down, 2 button up, 3 scroll, 4 key, 5 flags, 6 release everything
   func handle(_ d: Data) {
+    received += 1; if received == 1 || received == 20 || received % 500 == 0 { log("input events received: \(received)") }
     var u = Unpacker(d); let kind = u.u(), flags = CGEventFlags(rawValue: UInt64(u.u()))
     switch kind {
     case 0, 1, 2:
       let p = point(u.f(), u.f()), b = Int(u.u()), clicks = Int64(u.u()), dx = u.f(), dy = u.f()
       if kind == 1 { buttons.insert(b) } else if kind == 2 { buttons.remove(b) }
-      mouse(kind, p, kind == 0 ? (buttons.min() ?? -1) : b, clicks, dx, dy, flags); last = p
+      mouse(kind, p, kind == 0 ? (buttons.min() ?? -1) : b, clicks, dx, dy, flags); last = p; verify(p)
     case 3:
       let p = point(u.f(), u.f()), dx = u.f(), dy = u.f(), precise = u.u() == 1, phase = Int64(u.u()), mom = Int64(u.u())
       guard let e = CGEvent(scrollWheelEvent2Source: src, units: precise ? .pixel : .line, wheelCount: 2, wheel1: Int32(dy.rounded()), wheel2: Int32(dx.rounded()), wheel3: 0) else { return }
@@ -178,6 +189,7 @@ final class Host: NSObject, NSApplicationDelegate, SCStreamOutput, SCStreamDeleg
   let synthetic = CommandLine.arguments.contains("--synthetic")
   private var item: NSStatusItem?, screen: VirtualScreen?, stream: SCStream?, pipe: Pipeline?, conn: Conn?
   private var teardown: DispatchWorkItem?, cursorTimer: Timer?, lastCursor = 0, synthOn = false
+  private let keys = BrightnessKeys()
   private let injector = Injector(), capQ = DispatchQueue(label: "capture", qos: .userInteractive)
 
   func applicationDidFinishLaunching(_ n: Notification) {
@@ -191,6 +203,7 @@ final class Host: NSObject, NSApplicationDelegate, SCStreamOutput, SCStreamDeleg
       if !sc { CGRequestScreenCaptureAccess() }
       if !ax { AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) }
     }
+    if !synthetic { keys.active = { [weak self] in self?.screen != nil }; keys.start() }
     Thread.detachNewThread { self.answerDiscovery() }
     Thread.detachNewThread { self.listenLoop(key) }
   }
@@ -270,7 +283,7 @@ final class Host: NSObject, NSApplicationDelegate, SCStreamOutput, SCStreamDeleg
     // Mirroring can be applied a moment after the display appears, so look again before capturing.
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
       if s.isMirrored, tries > 0 { self.activate(c, pw, ph, w, h, tries: tries - 1); return }
-      self.capture(c, s.id, w, h)
+      self.keys.resetVirtual(s.id); self.injector.newSession(); self.capture(c, s.id, w, h)
       for t in [2.0, 5.0] { DispatchQueue.main.asyncAfter(deadline: .now() + t) { if self.screen === s, s.isMirrored { _ = s.activate(ptW: pw, ptH: ph) } } }
     }
   }
