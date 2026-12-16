@@ -14,7 +14,7 @@ final class BrightnessSync {
     get = h.flatMap { dlsym($0, "DisplayServicesGetBrightness") }.map { unsafeBitCast($0, to: Get.self) }
     set = h.flatMap { dlsym($0, "DisplayServicesSetBrightness") }.map { unsafeBitCast($0, to: Set.self) }
   }
-  // kind: 0 sync off, 1 sync on, 2 level
+  // kind: 0 sync off, 1 sync on, 2 level, 3 host asks the viewer to flip the setting
   static func message(_ kind: UInt32, _ level: Double = 0) -> Data { var p = Packer(); p.u(kind); p.f(level); return p.d }
 
   /// Call on connect and whenever the setting changes.

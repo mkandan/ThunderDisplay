@@ -198,7 +198,7 @@ final class Host: NSObject, NSApplicationDelegate, SCStreamOutput, SCStreamDeleg
     if !synthetic {
       item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
       item?.button?.image = NSImage(systemSymbolName: "bolt.horizontal.circle", accessibilityDescription: "ThunderDesk")
-      let m = NSMenu(); m.addItem(withTitle: "ThunderDesk Host", action: nil, keyEquivalent: ""); m.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: "").target = self; m.addItem(.separator()); m.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""); item?.menu = m
+      let m = NSMenu(); m.addItem(withTitle: "ThunderDesk Host", action: nil, keyEquivalent: ""); m.addItem(withTitle: "Keep Brightness in Sync", action: #selector(toggleSync), keyEquivalent: "").target = self; m.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: "").target = self; m.addItem(.separator()); m.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""); item?.menu = m
       let sc = CGPreflightScreenCaptureAccess(), ax = AXIsProcessTrusted()
       log("host start: screenRecording=\(sc) accessibility=\(ax)")
       if !sc { CGRequestScreenCaptureAccess() }
@@ -212,7 +212,12 @@ final class Host: NSObject, NSApplicationDelegate, SCStreamOutput, SCStreamDeleg
   }
   /// Settings belong to the viewer, so ask it to open them over the streamed desktop.
   @objc private func openSettings() { if let c = conn { DispatchQueue.global(qos: .userInteractive).async { c.send(.openSettings, Data()) } } }
-  func validateMenuItem(_ i: NSMenuItem) -> Bool { i.action != #selector(openSettings) || conn != nil }
+  /// The viewer owns the setting; it answers with the new state, which updates the checkmark.
+  @objc private func toggleSync() { if let c = conn { DispatchQueue.global(qos: .userInteractive).async { c.send(.brightness, BrightnessSync.message(3)) } } }
+  func validateMenuItem(_ i: NSMenuItem) -> Bool {
+    if i.action == #selector(toggleSync) { i.state = syncOn ? .on : .off }
+    return (i.action != #selector(openSettings) && i.action != #selector(toggleSync)) || conn != nil
+  }
   private func answerDiscovery() {
     while true {
       guard let fd = boundSocket(SOCK_DGRAM, port: udpPort) else { sleep(2); continue }
@@ -242,7 +247,7 @@ final class Host: NSObject, NSApplicationDelegate, SCStreamOutput, SCStreamDeleg
     }
   }
   private func serve(_ c: Conn) {
-    DispatchQueue.main.sync { self.conn?.shut(); self.conn = c }
+    DispatchQueue.main.sync { self.conn?.shut(); self.conn = c; self.syncOn = false }
     log("viewer connected")
     while let (m, n) = c.header(), let d = c.body(n) {
       switch m {

@@ -214,7 +214,7 @@ final class RemoteView: NSView {
   func releaseAll() { rx.send(.input, head(6, []).d) }
 }
 
-final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
   private let r = Renderer(); private let sync = BrightnessSync(); private var rx: Receiver!, view: RemoteView!, win: NSWindow!, tap: CFMachPort?, axTimer: Timer?, settings: NSPanel?, item: NSStatusItem?
   private let windowed = CommandLine.arguments.contains("--windowed")
   func applicationDidFinishLaunching(_ n: Notification) {
@@ -226,7 +226,7 @@ final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate {
     rx.onState = { [weak self] up, s in guard let self else { return }; self.view.live = up && s.isEmpty; self.view.markers.update(live: self.view.live); if self.view.live { self.sync.update(enabled: Pref.on(Pref.sync)) } else { self.sync.stop() }; self.view.status(s) }
     sync.send = { [weak self] in self?.rx.send(.brightness, $0) }
     sync.display = { [weak self] in (self?.win.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) ?? CGMainDisplayID() }
-    rx.onBrightness = { [weak self] in self?.sync.apply($0) }
+    rx.onBrightness = { [weak self] d in var u = Unpacker(d); if u.u() == 3 { self?.toggleSync() } else { self?.sync.apply(d) } }
     rx.onSettings = { [weak self] in self?.openSettings() }
     rx.onCursor = { [weak self] in self?.view.setCursor($0) }
     menu(); win.makeFirstResponder(view)
@@ -270,6 +270,11 @@ final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
   func windowDidChangeScreen(_ n: Notification) { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.followScreen() } }
   private func resize() { view.releaseAll(); setHello(win.screen ?? NSScreen.main!); rx.conn?.shut() }
+  @objc private func toggleSync() {
+    UserDefaults.standard.set(!Pref.on(Pref.sync), forKey: Pref.sync)
+    if view.live { sync.update(enabled: Pref.on(Pref.sync)) }
+  }
+  func validateMenuItem(_ i: NSMenuItem) -> Bool { if i.action == #selector(toggleSync) { i.state = Pref.on(Pref.sync) ? .on : .off }; return true }
   @objc private func openSettings() {
     if settings == nil {
       let h = NSHostingController(rootView: SettingsView(sizeChanged: { [weak self] in self?.resize() }, syncChanged: { [weak self] in guard let self, self.view.live else { return }; self.sync.update(enabled: Pref.on(Pref.sync)) }, shortcuts: { [weak self] in self?.askTap() }))
@@ -281,6 +286,7 @@ final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
   private func menu() {
     let bar = NSMenu(), a = NSMenuItem(); bar.addItem(a); let m = NSMenu(); a.submenu = m
+    m.addItem(withTitle: "Keep Brightness in Sync", action: #selector(toggleSync), keyEquivalent: "").target = self
     let g = m.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ","); g.target = self; g.keyEquivalentModifierMask = [.control, .option, .command]
     let f = m.addItem(withTitle: "Toggle Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f"); f.keyEquivalentModifierMask = [.control, .option, .command]
     m.addItem(.separator())
@@ -289,7 +295,7 @@ final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate {
     if !windowed {
       item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
       item?.button?.image = NSImage(systemSymbolName: "bolt.horizontal.circle", accessibilityDescription: "ThunderDesk")
-      let d = NSMenu(); d.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: "").target = self; d.addItem(.separator())
+      let d = NSMenu(); d.addItem(withTitle: "Keep Brightness in Sync", action: #selector(toggleSync), keyEquivalent: "").target = self; d.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: "").target = self; d.addItem(.separator())
       d.addItem(withTitle: "Quit ThunderDesk", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""); item?.menu = d
     }
   }
