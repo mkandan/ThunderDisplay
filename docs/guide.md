@@ -1,6 +1,6 @@
 # Direct Screen Sharing guide
 
-[Download for Mac](../../../releases/latest/download/Direct-Screen-Sharing.zip) · [Quick setup](../README.md) · [Release notes](../../../releases/latest)
+[Download for Mac](https://github.com/jaytel0/direct-screen-sharing/releases/latest/download/Direct-Screen-Sharing.zip) · [Quick setup](direct-screen-sharing.md) · [Release notes](https://github.com/jaytel0/direct-screen-sharing/releases/latest)
 
 ## Pair your Macs
 
