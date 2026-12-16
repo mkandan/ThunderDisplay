@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 
 enum Pref {
-  static let tab = "markTab", card = "markCard", corner = "markCorner", name = "markName", roomy = "roomy", sync = "syncBrightness", overview = "markOverview"
-  static func register() { UserDefaults.standard.register(defaults: [tab: true, card: false, corner: false, name: "MacBook Pro", roomy: true, sync: false, overview: true]) }
+  static let tab = "markTab", card = "markCard", corner = "markCorner", name = "markName", roomy = "roomy", full = "fullSharpness", sync = "syncBrightness", overview = "markOverview"
+  static func register() { UserDefaults.standard.register(defaults: [tab: true, card: false, corner: false, name: "MacBook Pro", roomy: true, full: true, sync: false, overview: true]) }
   static func on(_ k: String) -> Bool { UserDefaults.standard.bool(forKey: k) }
   static var label: String { let s = (UserDefaults.standard.string(forKey: name) ?? "").trimmingCharacters(in: .whitespaces); return s.isEmpty ? "Other Mac" : s }
 }
@@ -107,6 +107,7 @@ struct SettingsView: View {
   @AppStorage(Pref.overview) var overview = true
   @AppStorage(Pref.name) var name = "MacBook Pro"
   @AppStorage(Pref.roomy) var roomy = true
+  @AppStorage(Pref.full) var full = true
   @AppStorage(Pref.sync) var sync = false
   let sizeChanged: () -> Void, syncChanged: () -> Void, shortcuts: () -> Void
   var body: some View {
@@ -120,6 +121,7 @@ struct SettingsView: View {
       }
       Section("Desktop size") {
         Picker("Size", selection: $roomy) { Text("Match this Mac").tag(true); Text("Larger text, faster").tag(false) }.onChange(of: roomy) { sizeChanged() }
+        Toggle(isOn: $full) { Text("Full sharpness"); Text("Turn off for smoother motion with softer text") }.disabled(!roomy).onChange(of: full) { sizeChanged() }
       }
       Section("Brightness") {
         Toggle(isOn: $sync) { Text("Keep both Macs in sync"); Text("When off, each Mac's brightness keys change only its own screen") }.onChange(of: sync) { syncChanged() }

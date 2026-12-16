@@ -33,6 +33,8 @@ final class Pipeline {
     if let p, !dead { inflight += 1; seq += 1; let s = seq; lock.unlock(); encode(p.0, p.1, s) } else { lock.unlock() }
   }
   private func encode(_ pb: CVPixelBuffer, _ t: Double, _ s: Int64) {
+    // Capture delivers P3 colours tagged as 709. Left alone, the encoder "converts" them, which pales colours and costs time.
+    CVBufferSetAttachment(pb, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_P3_D65, .shouldPropagate)
     let t0 = nowMs()
     let r = VTCompressionSessionEncodeFrame(enc!, imageBuffer: pb, presentationTimeStamp: CMTime(value: s, timescale: 120), duration: .invalid, frameProperties: nil, infoFlagsOut: nil) { [weak self] st, _, sb in
       guard let self else { return }
