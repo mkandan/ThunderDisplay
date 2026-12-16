@@ -197,7 +197,7 @@ final class Host: NSObject, NSApplicationDelegate, SCStreamOutput, SCStreamDeleg
     guard let key = loadKey() else { log("pairing key missing"); exit(2) }
     if !synthetic {
       item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-      item?.button?.image = NSImage(systemSymbolName: "bolt.horizontal.circle", accessibilityDescription: "ThunderDesk")
+      item?.button?.image = menuIcon()
       let m = NSMenu(); m.addItem(withTitle: "ThunderDesk Host", action: nil, keyEquivalent: ""); m.addItem(withTitle: "Keep Brightness in Sync", action: #selector(toggleSync), keyEquivalent: "").target = self; m.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: "").target = self; m.addItem(.separator()); m.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""); item?.menu = m
       let sc = CGPreflightScreenCaptureAccess(), ax = AXIsProcessTrusted()
       log("host start: screenRecording=\(sc) accessibility=\(ax)")
