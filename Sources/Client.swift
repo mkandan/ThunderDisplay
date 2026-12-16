@@ -93,7 +93,8 @@ final class Receiver {
   private var dec: VTDecompressionSession?, fmt: CMVideoFormatDescription?, shape: [UInt32] = [], rtt: [(Double, Double)] = []
   init(_ r: Renderer) { self.r = r }
   func start() { Thread.detachNewThread { while true { self.session(); usleep(700_000) } } }
-  func send(_ m: Msg, _ d: Data) { conn?.send(m, d) }
+  private(set) var inputs = 0
+  func send(_ m: Msg, _ d: Data) { if m == .input { inputs += 1; if inputs == 1 || inputs % 200 == 0 { log("input events sent: \(inputs)") } }; conn?.send(m, d) }
   private func state(_ up: Bool, _ s: String) { DispatchQueue.main.async { self.onState(up, s) } }
   private func session() {
     guard let key = loadKey() else { state(false, "Pairing key missing"); return }
@@ -102,7 +103,8 @@ final class Receiver {
     guard withSA(&a, { connect(fd, $0, $1) }) == 0 else { close(fd); state(false, "The other Mac isn't accepting connections"); return }
     let c = Conn(fd: fd)
     guard c.authenticate(key, server: false) else { state(false, "Pairing keys don't match"); return }
-    conn = c; rtt = []; log("connected"); state(true, "Starting the remote desktop…")
+    conn = c; rtt = []; shape = []  // forces the decoder and the "live" state to restart on every connection
+    log("connected"); state(true, "Starting the remote desktop…")
     c.send(.hello, hello)
     let timer = DispatchSource.makeTimerSource(queue: .global(qos: .userInteractive)); timer.schedule(deadline: .now(), repeating: 0.5)
     timer.setEventHandler { var p = Packer(); p.f(nowMs()); c.send(.ping, p.d) }; timer.resume()
