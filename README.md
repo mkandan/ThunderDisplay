@@ -1,8 +1,34 @@
 # ThunderDesk
-Shows one Mac's desktop full screen on another over a direct Thunderbolt cable, up to 5120x2160 at 120 fps.
 
-- Host (MacBook Pro): `./build.sh host`, needs Screen Recording and Accessibility.
-- Viewer (MacBook Air): `./build.sh client`. Swipe or ⌃arrows to change Spaces, ⌃⌥⌘, opens Settings (markers, desktop size), ⌃⌥⌘Q quits, ⌃⌥⌘F toggles full screen.
-- Both need the same 32-byte `~/Library/Application Support/ThunderDesk/pairing.key`. Traffic is authenticated but not encrypted, and only uses `bridge0`.
-- Stats every 2 s in `~/Library/Logs/ThunderDesk.log`. `--client --windowed --test-pattern` tests without permissions.
-- ProRes LT is used because M1 Pro HEVC tops out near 70 fps at this size.
+Shows one Mac's desktop full screen on another over a direct Thunderbolt cable, up to 5120x2160 at 120 Hz, with mouse and keyboard control.
+
+Inspired by [Direct Screen Sharing](https://github.com/jaytel0/direct-screen-sharing) by Jaytel. This is a separate implementation and shares no code with it.
+
+## How it works
+- The host creates a virtual display matching the viewer's screen, captures it with ScreenCaptureKit and encodes it as ProRes 422 LT. On an M1 Pro, HEVC tops out near 70 fps at 5120x2160; the ProRes engine holds 120.
+- The viewer decodes and draws with Metal, and shows its own pointer so the cursor has no stream delay.
+- Measured M1 Pro to M5: 120 fps encoded with a test pattern, about 115 fps from a real 3840x1620-point desktop in motion while the host's GPU was also training a model. The stream uses about 2 Gb/s.
+
+## Set up
+Needs two Apple silicon Macs, macOS 15 or later, the Xcode command line tools and a Thunderbolt cable.
+
+1. On one Mac, create a pairing key, then copy the file to the same path on the other:
+   ```sh
+   mkdir -p -m 700 ~/Library/Application\ Support/ThunderDesk
+   (umask 077; head -c 32 /dev/urandom > ~/Library/Application\ Support/ThunderDesk/pairing.key)
+   ```
+2. On the Mac to be shown, run `./build.sh host`, open `build/ThunderDesk Host.app`, and allow Screen Recording and Accessibility.
+3. On the Mac with your display, run `./build.sh client` and open `build/ThunderDesk.app`.
+
+Swipe or use ⌃arrows to change Spaces. ⌃⌥⌘, opens Settings, ⌃⌥⌘F toggles full screen, ⌃⌥⌘Q quits.
+
+## Security
+Both Macs must hold the same key, and traffic only uses the Thunderbolt bridge. The stream is authenticated when it connects but **not encrypted**. The host app can see every key press on its Mac so it can catch the brightness keys; it passes the rest through and records none.
+
+## Known issues
+- Brightness sync is unreliable: brightness keys on the viewer may not reach an external monitor, and enabling sync or reconnecting sets the host to the viewer's level. External monitors need BetterDisplay.
+- The large name in Mission Control hasn't been tested on a live desktop yet.
+- No audio or clipboard sharing. Windows on the host's own screen don't appear in the stream.
+- Uses private macOS APIs (`CGVirtualDisplay`, `DisplayServices`), so a macOS update could break it.
+
+Stats are written every 2 s to `~/Library/Logs/ThunderDesk.log`. `--client --windowed --test-pattern` tests the link without any permissions.
