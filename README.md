@@ -161,4 +161,6 @@ This repository is a fork of it:
 | [`ThunderDisplay/`](ThunderDisplay) | ThunderDisplay, a separate implementation that shares no code with the original | [mkandan](https://github.com/mkandan) |
 | Everything else, except this page and its pictures | Direct Screen Sharing, with its app code unchanged | [Jaytel](https://github.com/jaytel0) |
 
-Original app: [README](docs/direct-screen-sharing.md) · [Guide](docs/guide.md) · [MIT license](LICENSE)
+Both are MIT licensed: [ThunderDisplay](ThunderDisplay/LICENSE) · [Direct Screen Sharing](LICENSE)
+
+Original app: [README](docs/direct-screen-sharing.md) · [Guide](docs/guide.md)
