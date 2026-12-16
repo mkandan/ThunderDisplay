@@ -25,7 +25,7 @@ extension Array where Element == Screen { subscript(id id: UInt32) -> Screen? { 
     setvbuf(stdout, nil, _IONBF, 0); NSApplication.shared.setActivationPolicy(.accessory)
     if CommandLine.arguments.contains("--real") { realScreens(); exit(failures == 0 ? 0 : 1) }
     UserDefaults.standard.removeObject(forKey: "peerName")
-    wire(); connection(); latest(); hardware(); pair(); sync(); stream(); shader()
+    lid(); wire(); connection(); latest(); hardware(); pair(); sync(); stream(); shader()
     if let dir = CommandLine.arguments.dropFirst().first { render(dir, popup: CommandLine.arguments.contains("--popup")) }
     UserDefaults.standard.removeObject(forKey: "peerName")
     print(failures == 0 ? "all passed" : "\(failures) FAILED"); exit(failures == 0 ? 0 : 1)
