@@ -15,5 +15,5 @@ func menuIcon() -> NSImage {
     c.line(to: NSPoint(x: 7.5, y: 12.25)); c.stroke()
     return true
   }
-  i.isTemplate = true; i.accessibilityDescription = "ThunderDesk"; return i
+  i.isTemplate = true; i.accessibilityDescription = "ThunderDisplay"; return i
 }

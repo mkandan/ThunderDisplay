@@ -53,6 +53,7 @@ func run(_ w: Int, _ h: Int, _ codec: CMVideoCodecType, _ name: String) {
     }
   }
 }
-run(5120, 2160, kCMVideoCodecType_AppleProRes422Proxy, "proxy")
-run(5120, 2160, kCMVideoCodecType_AppleProRes422LT, "lt")
-run(5120, 2160, kCMVideoCodecType_AppleProRes422, "422")
+let size = CommandLine.arguments.dropFirst().compactMap { Int($0) }, w = size.count == 2 ? size[0] : 5120, h = size.count == 2 ? size[1] : 2160  // optional: WIDTH HEIGHT
+run(w, h, kCMVideoCodecType_AppleProRes422Proxy, "proxy")
+run(w, h, kCMVideoCodecType_AppleProRes422LT, "lt")
+run(w, h, kCMVideoCodecType_AppleProRes422, "422")
