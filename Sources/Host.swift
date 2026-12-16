@@ -192,7 +192,7 @@ final class Injector {
 final class Host: NSObject, NSApplicationDelegate, SCStreamOutput, SCStreamDelegate, NSMenuItemValidation {
   let synthetic = CommandLine.arguments.contains("--synthetic")
   private var item: NSStatusItem?, screen: VirtualScreen?, stream: SCStream?, pipe: Pipeline?, conn: Conn?
-  private var teardown: DispatchWorkItem?, cursorTimer: Timer?, lastCursor = 0, synthOn = false
+  private var settle: DispatchWorkItem?, teardown: DispatchWorkItem?, cursorTimer: Timer?, lastCursor = 0, synthOn = false
   private var syncOn = false { didSet { let on = syncOn; screens.link { on && $0.builtin } } }
   private let keys = BrightnessKeys(), screens = Screens()
   private lazy var link = ScreenLink(screens, host: true)
@@ -217,7 +217,8 @@ final class Host: NSObject, NSApplicationDelegate, SCStreamOutput, SCStreamDeleg
     }
     if !synthetic { keys.active = { [weak self] in self?.screen != nil }
       keys.onStep = { [weak self] v in guard let self, self.syncOn else { return }; self.link.post(BrightnessSync.message(2, v)) }
-      keys.start() }
+      keys.start()
+      NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in self?.displaysChanged() } }
     Thread.detachNewThread { self.answerDiscovery() }
     Thread.detachNewThread { self.listenLoop(key) }
   }
@@ -309,8 +310,14 @@ final class Host: NSObject, NSApplicationDelegate, SCStreamOutput, SCStreamDeleg
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
       if s.isMirrored, tries > 0 { self.activate(c, pw, ph, w, h, tries: tries - 1); return }
       self.keys.resetVirtual(s.id); self.injector.newSession(); self.capture(c, s.id, w, h)
-      for t in [2.0, 5.0] { DispatchQueue.main.asyncAfter(deadline: .now() + t) { if self.screen === s, s.isMirrored { _ = s.activate(ptW: pw, ptH: ph) } } }
+      for t in [2.0, 5.0] { DispatchQueue.main.asyncAfter(deadline: .now() + t) { self.restoreLayout(s) } }
     }
+  }
+  /// macOS mirrors again when the displays change, for example when the lid opens. Undo it once things settle.
+  private func restoreLayout(_ s: VirtualScreen) { if screen === s, s.isMirrored { _ = s.activate(ptW: s.key[0], ptH: s.key[1]) } }
+  private func displaysChanged() {
+    settle?.cancel(); let w = DispatchWorkItem { [weak self] in if let self, let s = self.screen { self.restoreLayout(s) } }
+    settle = w; DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: w)
   }
   private func capture(_ c: Conn, _ id: CGDirectDisplayID, _ w: Int, _ h: Int) {
     SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: false) { content, err in
