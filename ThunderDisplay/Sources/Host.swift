@@ -207,6 +207,10 @@ final class Host: NSObject, NSApplicationDelegate, SCStreamOutput, SCStreamDeleg
   private lazy var link = ScreenLink(screens, host: true)
   private var sliders: SliderMenu?
   private var shades: Set<CGWindowID> = [], shadeTimer: Timer?
+  private lazy var lid = LidGuard(path: LidGuard.file("host")) { [weak self] in
+    guard let self else { return false }
+    return LidGuard.hostNeeds(connected: self.conn != nil, hasScreen: self.screen != nil, onAC: LidGuard.onAC)
+  }
   private let injector = Injector(), capQ = DispatchQueue(label: "capture", qos: .userInteractive)
 
   func applicationDidFinishLaunching(_ n: Notification) {
@@ -224,7 +228,7 @@ final class Host: NSObject, NSApplicationDelegate, SCStreamOutput, SCStreamDeleg
       if !sc { CGRequestScreenCaptureAccess() }
       if !ax { AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) }
     }
-    if !synthetic { keys.active = { [weak self] in self?.screen != nil }
+    if !synthetic { lid.start(); keys.active = { [weak self] in self?.screen != nil }
       keys.onStep = { [weak self] v in guard let self, self.syncOn else { return }; self.link.post(BrightnessSync.message(2, v)) }
       keys.start()
       NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in self?.displaysChanged() } }
@@ -268,7 +272,7 @@ final class Host: NSObject, NSApplicationDelegate, SCStreamOutput, SCStreamDeleg
     }
   }
   private func serve(_ c: Conn) {
-    DispatchQueue.main.sync { self.conn?.shut(); self.conn = c; self.syncOn = false; if !self.synthetic { self.link.disconnect(); self.link.connect() } }
+    DispatchQueue.main.sync { self.conn?.shut(); self.conn = c; self.syncOn = false; if !self.synthetic { self.lid.update(); self.link.disconnect(); self.link.connect() } }
     log("viewer connected")
     while let (m, n) = c.header(), let d = c.body(n) {
       switch m {
@@ -413,7 +417,14 @@ final class Host: NSObject, NSApplicationDelegate, SCStreamOutput, SCStreamDeleg
 }
 import CryptoKit
 typealias CryptoKeyBox = SymmetricKey
+/// macOS can start the app twice when it is reopened right after quitting. The lock lasts as long as this process.
+private func onlyCopy() -> Bool {
+  let fd = open(LidGuard.file("host") + ".running", O_RDWR | O_CREAT | O_CLOEXEC, 0o600); guard fd >= 0 else { return true }
+  for _ in 0..<15 { if flock(fd, LOCK_EX | LOCK_NB) == 0 { return true }; usleep(200_000) }  // the old copy may still be quitting
+  close(fd); return false
+}
 func runHost() {
+  if !CommandLine.arguments.contains("--synthetic"), !onlyCopy() { log("another copy of the host is already running"); return }
   let app = NSApplication.shared, h = Host(); app.setActivationPolicy(.accessory); app.delegate = h
   let act = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "Screen streaming")
   withExtendedLifetime((h, act)) { app.run() }

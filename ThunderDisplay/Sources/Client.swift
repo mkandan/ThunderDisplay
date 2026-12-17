@@ -222,6 +222,7 @@ final class RemoteView: NSView {
 final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
   private let r = Renderer(); private let screens = Screens(); private lazy var sync = BrightnessSync(screens); private lazy var link = ScreenLink(screens, host: false); private var sliders: SliderMenu?, rx: Receiver!, view: RemoteView!, win: NSWindow!, tap: CFMachPort?, axTimer: Timer?, settings: NSPanel?, item: NSStatusItem?
   private let windowed = CommandLine.arguments.contains("--windowed")
+  private lazy var lid = LidGuard(path: LidGuard.file("viewer")) { [weak self] in LidGuard.viewerNeeds(live: self?.view.live == true, monitor: LidGuard.hasMonitor) }
   func applicationDidFinishLaunching(_ n: Notification) {
     Pref.register()
     let scr = NSScreen.main ?? NSScreen.screens[0]
@@ -251,7 +252,7 @@ final class Client: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
     Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in guard let self else { return }; self.view.markers.fps = self.r.takeTicks() }
     let mc = Timer(timeInterval: 0.12, repeats: true) { [weak self] _ in self?.view.markers.setOverview(missionControlOpen()) }; mc.tolerance = 0.03; RunLoop.main.add(mc, forMode: .common)
     if CommandLine.arguments.contains("--settings") { openSettings() }
-    if !windowed { askTap() }; rx.start()
+    if !windowed { askTap(); lid.start() }; rx.start()
   }
   /// Brightness keys (144, 145) only ever change the Mac they are pressed on.
   /// Mission Control (160), ⌃arrows, which switch Spaces, and ⌃⌥⌘ combinations control this app, so they always stay on this Mac.

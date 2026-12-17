@@ -175,6 +175,7 @@ func percentile(_ a: [Double], _ p: Double) -> Double { if a.isEmpty { return 0 
 @main enum Main {
   static func main() {
     signal(SIGPIPE, SIG_IGN)
+    let a = CommandLine.arguments; if a.count == 3, a[1] == "--lid-watch" { LidGuard.runWatcher(a[2]); return }
     let role = CommandLine.arguments.contains("--host") ? "host" : CommandLine.arguments.contains("--client") ? "client" : Bundle.main.infoDictionary?["TDRole"] as? String
     if role == "host" { runHost() } else { runClient() }
   }
